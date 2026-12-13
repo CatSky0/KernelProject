@@ -12,6 +12,8 @@ use alloc::sync::Arc;
 use lazy_static::lazy_static;
 
 type TaskScheduler = ActivePolicy<Arc<TaskControlBlock>>;
+pub(super) type BlockedSlice =
+    <TaskScheduler as SchedulingPolicy<Arc<TaskControlBlock>>>::BlockedSlice;
 
 pub(crate) const SCHEDULER_NAME: &str = TaskScheduler::NAME;
 
@@ -53,10 +55,12 @@ pub fn add_task(task: Arc<TaskControlBlock>) {
 
 pub(super) fn enqueue_task(task: Arc<TaskControlBlock>, reason: ReadyReason, _polling: bool) {
     #[cfg(feature = "benchmark")]
-    match reason {
-        ReadyReason::Preempted => crate::benchmark::preempt(task.bench_worker),
-        ReadyReason::Yielded if !_polling => crate::benchmark::yielded(task.bench_worker),
-        _ => {}
+    {
+        match reason {
+            ReadyReason::Preempted => crate::benchmark::preempt(task.bench_worker),
+            ReadyReason::Yielded if !_polling => crate::benchmark::yielded(&task),
+            _ => {}
+        }
     }
     let mut scheduler = SCHEDULER.exclusive_access();
     #[cfg(feature = "trace")]
@@ -123,6 +127,36 @@ pub(super) fn on_timer_tick() -> bool {
     #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
     scheduler.account_running(now);
     scheduler.on_timer_tick(now)
+}
+
+pub(super) fn on_block(_task: &TaskControlBlock, _target: isize) -> BlockedSlice {
+    let mut scheduler = SCHEDULER.exclusive_access();
+    #[cfg(any(
+        feature = "trace",
+        feature = "mlfq-accounting-test",
+        feature = "mlfq-runtime"
+    ))]
+    let now = crate::timer::get_time();
+    #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
+    scheduler.account_running(now);
+    #[cfg(feature = "trace")]
+    _task
+        .trace
+        .identity(_task.getpid())
+        .record(now, crate::trace::Kind::Block, _target as i64, 0);
+    scheduler.on_block()
+}
+
+pub(super) fn on_wake(task: Arc<TaskControlBlock>, slice: BlockedSlice, _child: &TaskControlBlock) {
+    let now = crate::timer::get_time();
+    #[cfg(feature = "trace")]
+    task.trace.identity(task.getpid()).record(
+        now,
+        crate::trace::Kind::Wakeup,
+        _child.trace.id as i64,
+        _child.getpid(),
+    );
+    SCHEDULER.exclusive_access().on_wake(task, slice, now);
 }
 
 pub(super) fn on_exit(

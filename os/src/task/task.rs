@@ -16,6 +16,8 @@ pub struct TaskControlBlock {
     pub pid: PidHandle,
     #[cfg(feature = "benchmark")]
     pub(crate) bench_worker: usize,
+    #[cfg(feature = "benchmark")]
+    pub(crate) bench_id: usize,
     #[cfg(feature = "trace")]
     pub(crate) trace: crate::trace::TaskTrace,
     pub kernel_stack: KernelStack,
@@ -29,6 +31,7 @@ pub struct TaskControlBlockInner {
     pub base_size: usize,
     pub task_cx: TaskContext,
     pub task_status: TaskStatus,
+    pub(super) child_wait: Option<super::ChildWait>,
     pub memory_set: MemorySet,
     pub parent: Option<Weak<TaskControlBlock>>,
     pub children: Vec<Arc<TaskControlBlock>>,
@@ -78,6 +81,8 @@ impl TaskControlBlock {
             pid: pid_handle,
             #[cfg(feature = "benchmark")]
             bench_worker: 0,
+            #[cfg(feature = "benchmark")]
+            bench_id: crate::benchmark::next_identity(),
             #[cfg(feature = "trace")]
             trace: crate::trace::TaskTrace::new(None),
             kernel_stack,
@@ -87,6 +92,7 @@ impl TaskControlBlock {
                     base_size: user_sp,
                     task_cx: TaskContext::goto_trap_return(kernel_stack_top),
                     task_status: TaskStatus::Ready,
+                    child_wait: None,
                     memory_set,
                     parent: None,
                     children: Vec::new(),
@@ -169,6 +175,8 @@ impl TaskControlBlock {
             pid: pid_handle,
             #[cfg(feature = "benchmark")]
             bench_worker: crate::benchmark::child(self.getpid()),
+            #[cfg(feature = "benchmark")]
+            bench_id: crate::benchmark::next_identity(),
             #[cfg(feature = "trace")]
             trace: crate::trace::TaskTrace::new(Some(&self.trace)),
             kernel_stack,
@@ -178,6 +186,7 @@ impl TaskControlBlock {
                     base_size: parent_inner.base_size,
                     task_cx: TaskContext::goto_trap_return(kernel_stack_top),
                     task_status: TaskStatus::Ready,
+                    child_wait: None,
                     memory_set,
                     parent: Some(Arc::downgrade(self)),
                     children: Vec::new(),
@@ -211,5 +220,6 @@ impl TaskControlBlock {
 pub enum TaskStatus {
     Ready,
     Running,
+    Blocked,
     Zombie,
 }

@@ -5,6 +5,8 @@ pub(crate) enum Kind {
     Dispatch,
     Preempt,
     Yield,
+    Block,
+    Wakeup,
     #[cfg(feature = "mlfq")]
     Demote,
     #[cfg(feature = "mlfq-aging")]
@@ -21,6 +23,8 @@ impl Kind {
             Self::Dispatch => "DISPATCH",
             Self::Preempt => "PREEMPT",
             Self::Yield => "YIELD",
+            Self::Block => "BLOCK",
+            Self::Wakeup => "WAKEUP",
             #[cfg(feature = "mlfq")]
             Self::Demote => "DEMOTE",
             #[cfg(feature = "mlfq-aging")]

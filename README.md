@@ -1,6 +1,6 @@
 # KernelProject
 
-山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前版本为 **v0.7.0**，基于 KernelProject v0.6.0 和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
+山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前版本为 **v0.8.0**，基于 KernelProject v0.7.0 和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
 
 内核支持用户态 Shell、系统调用、用户地址空间隔离、定时器抢占、fork/exec/wait、PID 回收及 easy-fs 文件系统。调度选项为 RR、整 tick MLFQ、累计用时 MLFQ 和累计用时 MLFQ 加 Aging，默认选择 RR。
 
@@ -39,6 +39,7 @@ make -C os run SCHED=mlfq-aging AGING_MS=200
 ```bash
 logs=$(mktemp -d)
 bash os/scripts/test-v070.sh "$logs"
+bash os/scripts/test-wait.sh "$logs/wait"
 ```
 
 该入口执行 v0.7.0 主机分析测试及原 `test-all.sh` 和 `test-trace.sh`。追踪事件格式、统计口径和单独运行方法见 [调度事件追踪](docs/trace.md)。以下保留原回归的手动命令。
@@ -76,7 +77,18 @@ printf '测试日志目录 %s\n' "$test_dir"
 
 对照实验使用相同的计算负载与 QEMU 指令计时参数。测量口径、预期与观测结果见[累计用时实验](docs/accounting.md)。
 
-## 调度性能实验与图表
+## v0.8.0 等待机制对照
+
+普通内核的 `wait` 和 `waitpid` 使用阻塞等待。原 `try_waitpid` 继续报告 `-2` 表示子进程未退出。等待专项覆盖四策略以及真实阻塞与唤醒的串口事件顺序。以下实验从仓库根目录运行，需要 Python 3.11+。
+
+```bash
+python3 os/scripts/compare-wait.py --policy mlfq --runs 10 --out artifacts/wait-mlfq
+python3 os/scripts/compare-wait.py --runs 10 --jobs 6 --out artifacts/wait-all
+```
+
+混合负载归因、等待语义、实测与数据路径参见 [等待路径与性能](docs/wait-performance.md)。
+
+## v0.7.0 调度实验入口与图表
 
 统一实验入口需要 Python 3.11 或更新版本。以下命令运行全矩阵快速验证、生成报告和图表，并验证 PNG/SVG 产物。输出目录请选用尚未使用的路径。
 

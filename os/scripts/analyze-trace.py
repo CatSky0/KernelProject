@@ -99,6 +99,7 @@ class Task:
     create: int
     level: int
     state: str = "created"
+    wait_target: int = None
     first_ready: int = None
     first_dispatch: int = None
     since: int = None
@@ -146,7 +147,8 @@ class Timeline:
 
     def step(self, event):
         time, task_id, kind, level, arg = event.time, event.task, event.kind, event.level, event.arg0
-        if task_id <= 0 or event.pid <= 0 or level not in range(3) or event.arg1 != 0:
+        if (task_id <= 0 or event.pid <= 0 or level not in range(3)
+                or (kind != "WAKEUP" and event.arg1 != 0)):
             raise ValueError("invalid task, PID, priority or reserved argument")
         if self.meta["policy"] == "rr" and level != 0:
             raise ValueError("RR priority must be zero")
@@ -194,7 +196,7 @@ class Timeline:
             task.task_changes_in += int(arg != 0 and arg != task_id)
             task.state, task.since = "running", time
             self.running = task_id
-        elif kind in ("PREEMPT", "YIELD", "EXIT") and task.state == "running":
+        elif kind in ("PREEMPT", "YIELD", "EXIT", "BLOCK") and task.state == "running":
             if self.running != task_id:
                 raise ValueError("stop does not match CPU owner")
             if kind == "PREEMPT":
@@ -210,12 +212,24 @@ class Timeline:
                     raise ValueError("invalid YIELD origin")
                 task.yields += int(arg == 0)
                 task.poll_yields += int(arg == 1)
+            elif kind == "BLOCK":
+                if arg != -1 and arg <= 0:
+                    raise ValueError("invalid BLOCK target")
+                task.wait_target = arg
             else:
                 task.exit, task.exit_code = time, arg
             task.cpu += self.close_interval(task, time, "RUN")
             task.context_switch_out += 1
             self.running = None
-            task.state, task.since = ("zombie" if kind == "EXIT" else "stopped"), None
+            task.state = {"EXIT": "zombie", "BLOCK": "blocked"}.get(kind, "stopped")
+            task.since = time if kind == "BLOCK" else None
+        elif kind == "WAKEUP" and task.state == "blocked":
+            child = self.tasks.get(arg)
+            if (child is None or child.state != "zombie" or child.parent != task_id
+                    or child.pid != event.arg1 or task.wait_target not in (-1, child.pid)):
+                raise ValueError("WAKEUP does not match an exited child")
+            self.close_interval(task, time, "BLOCKED")
+            task.state, task.since, task.wait_target = "stopped", None, None
         elif kind == "REAP" and task.state == "zombie" and arg > 0 and arg != task_id:
             task.reap, task.state = time, "reaped"
             del self.pids[task.pid]

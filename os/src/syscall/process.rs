@@ -179,7 +179,32 @@ pub(super) fn sys_starvation(op: usize, value: usize) -> isize {
 
 /// If there is not a child process whose pid is same as given, return -1.
 /// Else if there is a child process but it is still running, return -2.
-pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
+pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32, options: usize) -> isize {
+    let blocking = match options {
+        0 => false,
+        1 => true,
+        2 => {
+            #[cfg(feature = "benchmark")]
+            {
+                crate::benchmark::default_blocking()
+            }
+            #[cfg(not(feature = "benchmark"))]
+            {
+                true
+            }
+        }
+        _ => return -1,
+    };
+    loop {
+        let result = waitpid_once(pid, exit_code_ptr, blocking);
+        if result != -2 || !blocking {
+            return result;
+        }
+        crate::task::block_current_on_child(pid);
+    }
+}
+
+fn waitpid_once(pid: isize, exit_code_ptr: *mut i32, _blocking: bool) -> isize {
     let Some(mut result) = user_access::buffer(current_user_token(), exit_code_ptr.cast(), 4, true)
     else {
         return -1;
@@ -192,14 +217,14 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
     if !inner
         .children
         .iter()
-        .any(|p| pid == -1 || pid as usize == p.getpid())
+        .any(|p| crate::task::matches_child(pid, p.getpid()))
     {
         return -1;
         // ---- release current PCB
     }
     let pair = inner.children.iter().enumerate().find(|(_, p)| {
         // ++++ temporarily access child PCB exclusively
-        p.inner_exclusive_access().is_zombie() && (pid == -1 || pid as usize == p.getpid())
+        crate::task::matches_child(pid, p.getpid()) && p.inner_exclusive_access().is_zombie()
         // ++++ release child PCB
     });
     if let Some((idx, _)) = pair {
@@ -227,6 +252,10 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
             .lifecycle(crate::trace::Kind::Reap, task.trace.id as i64);
         found_pid as isize
     } else {
+        #[cfg(feature = "benchmark")]
+        if !_blocking {
+            crate::benchmark::wait_retry(&task);
+        }
         -2
     }
     // ---- release current PCB automatically

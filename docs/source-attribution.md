@@ -41,6 +41,10 @@ KernelProject 基于 [rCore-Tutorial-v3 第六章](https://github.com/rcore-os/r
 
 以用户提供的 `KernelProject-v0.6.0.zip` 为基础，继续复用 rCore 任务生命周期、时钟及 RISC-V 上下文切换，和本队此前实现的调度策略、内存追踪、捕获分析器以及饥饿压力程序。实验模式的计数与工作负载、宿主运行矩阵、统计校验和绘图脚本为本版本新增。Jain 指数、分位数与随机化区组为已有统计方法。Matplotlib 是宿主机绘图依赖，按其自身许可证分发，源码归档中未附第三方绘图库源码。原有许可证及版权信息保留，本队新增设计文档采用 CC BY-SA 4.0。
 
+## v0.8.0 增量
+
+基线为用户提供的 KernelProject v0.7.0 源码。进程表、用户地址检查、僵尸进程回收、异常退出、重设父进程和上下文切换沿用原工程及其 rCore 来源。本版新增子进程等待条件和唤醒处理、阻塞期间的配额保存、真实 BLOCK/WAKEUP 事件、生命周期归因计数和实验脚本。阻塞等待是标准操作系统机制。新增实现和文档分别沿用 GPL-3.0 与 CC BY-SA 4.0。
+
 ## 外部依赖
 
 `virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[virtio-drivers 的许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)

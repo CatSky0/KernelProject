@@ -88,6 +88,47 @@ fn return_current_to_ready_queue(reason: ReadyReason, polling: bool) {
 /// pid of usertests app in make run TEST=1
 pub const IDLE_PID: usize = 1;
 
+pub(crate) fn matches_child(target: isize, pid: usize) -> bool {
+    target == -1 || (target > 0 && target as usize == pid)
+}
+
+struct ChildWait {
+    target: isize,
+    slice: manager::BlockedSlice,
+}
+
+/// Called after a failed child scan in the same single-hart syscall.
+/// The syscall cannot be preempted between the scan and publishing the wait.
+pub(crate) fn block_current_on_child(target: isize) {
+    let task = take_current_task().unwrap();
+    let slice = manager::on_block(&task, target);
+    let mut inner = task.inner_exclusive_access();
+    debug_assert!(inner.child_wait.is_none());
+    inner.child_wait = Some(ChildWait { target, slice });
+    inner.task_status = TaskStatus::Blocked;
+    let task_cx = &mut inner.task_cx as *mut TaskContext;
+    drop(inner);
+    // The parent's child list owns this task while its kernel stack is parked.
+    drop(task);
+    schedule(task_cx);
+}
+
+fn wake_child_waiter(parent: Arc<TaskControlBlock>, child: &TaskControlBlock) {
+    let mut inner = parent.inner_exclusive_access();
+    if !inner
+        .child_wait
+        .as_ref()
+        .is_some_and(|wait| matches_child(wait.target, child.getpid()))
+    {
+        return;
+    }
+    let wait = inner.child_wait.take().unwrap();
+    debug_assert!(inner.task_status == TaskStatus::Blocked);
+    inner.task_status = TaskStatus::Ready;
+    drop(inner);
+    manager::on_wake(parent, wait.slice, child);
+}
+
 /// Exit the current 'Running' task and run the next task in task list.
 pub fn exit_current_and_run_next(exit_code: i32) {
     // take from Processor
@@ -122,16 +163,29 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     inner.task_status = TaskStatus::Zombie;
     // Record exit code
     inner.exit_code = exit_code;
+    let parent = inner.parent.clone();
     // do not move to its parent but under initproc
 
     // ++++++ access initproc TCB exclusively
-    {
+    let adopted_zombie = {
         let mut initproc_inner = INITPROC.inner_exclusive_access();
+        let mut adopted_zombie = None;
         for child in inner.children.iter() {
-            child.inner_exclusive_access().parent = Some(Arc::downgrade(&INITPROC));
+            let mut child_inner = child.inner_exclusive_access();
+            child_inner.parent = Some(Arc::downgrade(&INITPROC));
+            if adopted_zombie.is_none()
+                && child_inner.is_zombie()
+                && initproc_inner
+                    .child_wait
+                    .as_ref()
+                    .is_some_and(|wait| matches_child(wait.target, child.getpid()))
+            {
+                adopted_zombie = Some(child.clone());
+            }
             initproc_inner.children.push(child.clone());
         }
-    }
+        adopted_zombie
+    };
     // ++++++ release parent PCB
 
     inner.children.clear();
@@ -139,6 +193,12 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     // deallocate user space
     inner.memory_set.recycle_data_pages();
     drop(inner);
+    if let Some(parent) = parent.and_then(|parent| parent.upgrade()) {
+        wake_child_waiter(parent, &task);
+    }
+    if let Some(child) = adopted_zombie {
+        wake_child_waiter(INITPROC.clone(), &child);
+    }
     // **** release current PCB
     // drop task manually to maintain rc correctly
     drop(task);

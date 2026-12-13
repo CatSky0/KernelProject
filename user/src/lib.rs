@@ -87,20 +87,21 @@ pub fn exec(path: &str) -> isize {
     sys_exec(path)
 }
 pub fn wait(exit_code: &mut i32) -> isize {
-    loop {
-        match sys_waitpid(-1, exit_code as *mut _) {
-            -2 => {
-                yield_();
-            }
-            // -1 or a real pid
-            exit_pid => return exit_pid,
-        }
-    }
+    wait_default(-1, exit_code)
 }
 
 pub fn waitpid(pid: usize, exit_code: &mut i32) -> isize {
+    wait_default(pid as isize, exit_code)
+}
+
+/// Wait for a particular child, or for any child when pid is -1.
+pub fn waitpid_blocking(pid: isize, exit_code: &mut i32) -> isize {
+    sys_waitpid_options(pid, exit_code as *mut _, 1)
+}
+
+fn wait_default(pid: isize, exit_code: &mut i32) -> isize {
     loop {
-        match sys_waitpid(pid as isize, exit_code as *mut _) {
+        match sys_waitpid_options(pid, exit_code as *mut _, 2) {
             -2 => {
                 yield_();
             }

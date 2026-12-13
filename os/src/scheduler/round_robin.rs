@@ -22,6 +22,7 @@ impl<T> RoundRobin<T> {
 }
 
 impl<T> SchedulingPolicy<T> for RoundRobin<T> {
+    type BlockedSlice = ();
     const NAME: &'static str = "rr";
 
     fn enqueue(&mut self, task: T, _reason: ReadyReason, _now: usize) {
@@ -41,6 +42,12 @@ impl<T> SchedulingPolicy<T> for RoundRobin<T> {
     }
 
     fn on_exit(&mut self) {}
+
+    fn on_block(&mut self) {}
+
+    fn on_wake(&mut self, task: T, (): (), now: usize) {
+        self.enqueue(task, ReadyReason::New, now);
+    }
 
     #[cfg(feature = "trace")]
     fn set_trace_hook(&mut self, hook: super::TraceHook<T>) {

@@ -55,7 +55,7 @@ pub fn run_tasks() {
             drop(task_inner);
             // release coming task TCB manually
             #[cfg(feature = "benchmark")]
-            crate::benchmark::dispatch(task.bench_worker);
+            crate::benchmark::dispatch(&task);
             #[cfg(feature = "trace")]
             let identity = task.trace.identity(task.getpid());
             processor.current = Some(task);
@@ -75,6 +75,8 @@ pub fn run_tasks() {
             unsafe {
                 __switch(idle_task_cx_ptr, next_task_cx_ptr);
             }
+            #[cfg(feature = "benchmark")]
+            crate::benchmark::finish_segment();
         }
     }
 }

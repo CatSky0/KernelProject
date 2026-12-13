@@ -10,7 +10,7 @@ import sys
 POLICIES = ("rr", "mlfq", "mlfq-runtime", "mlfq-aging")
 SCENARIOS = ("mixed", "equal", "yield", "pressure", "churn", "overhead")
 MODES = ("no-trace", "trace-off", "trace-on")
-BENCH_VERSION = "0.7.0"
+BENCH_VERSION = "0.8.0"
 TARGET = "riscv64gc-unknown-none-elf"
 MASK = (1 << 64) - 1
 

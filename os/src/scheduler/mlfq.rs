@@ -16,7 +16,7 @@ use alloc::collections::VecDeque;
 const QUANTA: [usize; 3] = [1, 2, 4];
 const LOWEST_LEVEL: usize = QUANTA.len() - 1;
 
-struct TimeSlice {
+pub(crate) struct TimeSlice {
     level: usize,
     remaining: usize,
     #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
@@ -343,51 +343,13 @@ impl<T> Mlfq<T> {
     }
 }
 
-impl<T> SchedulingPolicy<T> for Mlfq<T> {
-    const NAME: &'static str = if cfg!(feature = "mlfq-aging") {
-        if cfg!(feature = "mlfq-starvation-test") {
-            "mlfq-aging-test"
-        } else {
-            "mlfq-aging"
-        }
-    } else if cfg!(feature = "mlfq-starvation-test") {
-        "mlfq-runtime-starvation"
-    } else if cfg!(feature = "mlfq-runtime") {
-        if cfg!(feature = "mlfq-accounting-test") {
-            "mlfq-runtime-test"
-        } else {
-            "mlfq-runtime"
-        }
-    } else if cfg!(feature = "mlfq-accounting-test") {
-        "mlfq-accounting-test"
-    } else if cfg!(feature = "mlfq-test") {
-        "mlfq-test"
-    } else {
-        "mlfq"
-    };
-
-    fn enqueue(&mut self, task: T, reason: ReadyReason, _now: usize) {
-        let mut slice = match reason {
-            ReadyReason::New => TimeSlice::new(QUANTA[0] * self.units_per_tick),
-            ReadyReason::Yielded | ReadyReason::Preempted => {
-                #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
-                {
-                    self.sampled_at.take().expect("requeue without timestamp");
-                }
-                self.running.take().expect("requeue without dispatch")
-            }
-        };
+impl<T> Mlfq<T> {
+    fn enqueue_slice(&mut self, task: T, mut slice: TimeSlice, preempted: bool, _now: usize) {
         #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
         slice.wait.enter(_now);
-        #[cfg(feature = "mlfq-accounting-test")]
-        if matches!(reason, ReadyReason::Yielded)
-            && let Some(slot) = slice.experiment_slot
-        {
-            self.experiment_mut(slot).yields += 1;
-        }
         // An interrupted slice gets its unused budget and keeps its place in
         // its own queue. A voluntary yield always goes to the tail.
-        if matches!(reason, ReadyReason::Preempted) && slice.remaining > 0 {
+        if preempted && slice.remaining > 0 {
             #[cfg(all(feature = "mlfq-test", not(feature = "mlfq-runtime")))]
             {
                 slice.priority_preemptions = slice.priority_preemptions.saturating_add(1);
@@ -424,6 +386,55 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
         #[cfg(feature = "trace")]
         self.observe(&task, _now, crate::trace::QueueEvent::Ready(slice.level));
         self.ready[slice.level].push_back(ReadyTask { task, slice });
+    }
+}
+
+impl<T> SchedulingPolicy<T> for Mlfq<T> {
+    type BlockedSlice = TimeSlice;
+    const NAME: &'static str = if cfg!(feature = "mlfq-aging") {
+        if cfg!(feature = "mlfq-starvation-test") {
+            "mlfq-aging-test"
+        } else {
+            "mlfq-aging"
+        }
+    } else if cfg!(feature = "mlfq-starvation-test") {
+        "mlfq-runtime-starvation"
+    } else if cfg!(feature = "mlfq-runtime") {
+        if cfg!(feature = "mlfq-accounting-test") {
+            "mlfq-runtime-test"
+        } else {
+            "mlfq-runtime"
+        }
+    } else if cfg!(feature = "mlfq-accounting-test") {
+        "mlfq-accounting-test"
+    } else if cfg!(feature = "mlfq-test") {
+        "mlfq-test"
+    } else {
+        "mlfq"
+    };
+
+    fn enqueue(&mut self, task: T, reason: ReadyReason, _now: usize) {
+        let slice = match reason {
+            ReadyReason::New => TimeSlice::new(QUANTA[0] * self.units_per_tick),
+            ReadyReason::Yielded | ReadyReason::Preempted => self.on_block(),
+        };
+        #[cfg(feature = "mlfq-accounting-test")]
+        if matches!(reason, ReadyReason::Yielded)
+            && let Some(slot) = slice.experiment_slot
+        {
+            self.experiment_mut(slot).yields += 1;
+        }
+        self.enqueue_slice(task, slice, matches!(reason, ReadyReason::Preempted), _now);
+    }
+
+    fn on_block(&mut self) -> TimeSlice {
+        #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
+        self.sampled_at.take().expect("stop without timestamp");
+        self.running.take().expect("stop without dispatch")
+    }
+
+    fn on_wake(&mut self, task: T, slice: TimeSlice, now: usize) {
+        self.enqueue_slice(task, slice, false, now);
     }
 
     fn dequeue(&mut self, _now: usize) -> Option<T> {

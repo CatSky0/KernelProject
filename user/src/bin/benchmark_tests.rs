@@ -5,12 +5,14 @@
 extern crate user_lib;
 
 use core::hint::black_box;
-use user_lib::{benchmark_control, exit, fork, get_time, read, try_waitpid, yield_};
+use user_lib::{
+    benchmark_control, exit, fork, get_time, read, try_waitpid, waitpid_blocking, yield_,
+};
 
 const MAX_TASKS: usize = 64;
 const TIMEOUT_MS: isize = 12_000;
 
-fn configuration() -> [usize; 5] {
+fn configuration() -> [usize; 6] {
     println!("[benchmark] CONFIG");
     let mut line = [0; 128];
     let mut length = 0;
@@ -26,7 +28,13 @@ fn configuration() -> [usize; 5] {
     }
     let input = core::str::from_utf8(&line[..length]).unwrap();
     let mut fields = input.split_ascii_whitespace();
-    let values = core::array::from_fn(|_| fields.next().unwrap().parse().unwrap());
+    let values = core::array::from_fn(|index| {
+        fields
+            .next()
+            .unwrap_or(if index == 5 { "0" } else { "" })
+            .parse()
+            .unwrap()
+    });
     assert!(fields.next().is_none());
     values
 }
@@ -76,8 +84,12 @@ fn spawn(scene: usize, base: usize, chunk: usize, index: usize) -> isize {
     pid
 }
 
-fn reap(pid: isize, deadline: isize) -> i32 {
+fn reap(pid: isize, deadline: isize, blocking: bool) -> i32 {
     let mut code = -1;
+    if blocking {
+        assert_eq!(waitpid_blocking(pid, &mut code), pid);
+        return code;
+    }
     loop {
         let result = try_waitpid(pid, &mut code);
         if result != -2 {
@@ -91,14 +103,15 @@ fn reap(pid: isize, deadline: isize) -> i32 {
 
 #[unsafe(no_mangle)]
 pub fn main() -> i32 {
-    let [scene, count, base, chunk, mode] = configuration();
+    let [scene, count, base, chunk, mode, waiting] = configuration();
     assert!(scene <= 4 && (2..=MAX_TASKS).contains(&count));
     assert!((1024..=4_194_304).contains(&base) && (1024..=base).contains(&chunk));
     assert!((scene != 2 || count == 2) && (scene != 4 || count == 3));
     let deadline = get_time() + TIMEOUT_MS;
     let mut pids = [0; MAX_TASKS];
     let mut statuses = [0; MAX_TASKS];
-    assert_eq!(benchmark_control(0, mode), 0);
+    assert!(waiting <= 1);
+    assert_eq!(benchmark_control(0, mode | (waiting << 8)), 0);
     let batch = match scene {
         3 => 1,
         4 => 2,
@@ -110,7 +123,7 @@ pub fn main() -> i32 {
             pids[index] = spawn(scene, base, chunk, index);
         }
         for index in start..end {
-            statuses[index] = reap(pids[index], deadline);
+            statuses[index] = reap(pids[index], deadline, waiting == 1);
         }
     }
     assert_eq!(benchmark_control(1, 0), 0);

@@ -37,6 +37,7 @@ type TraceHook<T> = fn(&T, usize, crate::trace::QueueEvent);
 /// entry represents one ready task. A successful dequeue starts a dispatch.
 /// Each dispatch ends with a re-enqueue or `on_exit` before another dequeue.
 pub(crate) trait SchedulingPolicy<T> {
+    type BlockedSlice;
     const NAME: &'static str;
 
     fn enqueue(&mut self, task: T, reason: ReadyReason, now: usize);
@@ -47,6 +48,11 @@ pub(crate) trait SchedulingPolicy<T> {
 
     /// End the current dispatch for an exiting task.
     fn on_exit(&mut self);
+
+    #[cfg_attr(test, allow(dead_code))]
+    fn on_block(&mut self) -> Self::BlockedSlice;
+    #[cfg_attr(test, allow(dead_code))]
+    fn on_wake(&mut self, task: T, slice: Self::BlockedSlice, now: usize);
 
     #[cfg(feature = "trace")]
     fn set_trace_hook(&mut self, hook: TraceHook<T>);
