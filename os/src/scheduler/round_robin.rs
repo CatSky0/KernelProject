@@ -45,7 +45,7 @@ impl<T> SchedulingPolicy<T> for RoundRobin<T> {
 
     fn on_block(&mut self) {}
 
-    fn on_wake(&mut self, task: T, (): (), now: usize) {
+    fn on_wake(&mut self, task: T, (): (), now: usize, _child_exited: bool) {
         self.enqueue(task, ReadyReason::New, now);
     }
 

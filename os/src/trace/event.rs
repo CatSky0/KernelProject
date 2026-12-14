@@ -7,6 +7,8 @@ pub(crate) enum Kind {
     Yield,
     Block,
     Wakeup,
+    #[cfg(feature = "mlfq-aging")]
+    WaitWake,
     Mark,
     #[cfg(feature = "mlfq")]
     Demote,
@@ -26,6 +28,8 @@ impl Kind {
             Self::Yield => "YIELD",
             Self::Block => "BLOCK",
             Self::Wakeup => "WAKEUP",
+            #[cfg(feature = "mlfq-aging")]
+            Self::WaitWake => "WAIT_WAKE",
             Self::Mark => "MARK",
             #[cfg(feature = "mlfq")]
             Self::Demote => "DEMOTE",
@@ -51,6 +55,11 @@ pub(crate) enum Cause {
 #[derive(Clone, Copy)]
 pub(crate) enum QueueEvent {
     Ready(usize),
+    #[cfg(feature = "mlfq-aging")]
+    WaitWake {
+        outcome: WaitWakeDecision,
+        remaining: usize,
+    },
     #[cfg(feature = "mlfq")]
     Demote {
         from: usize,
@@ -60,6 +69,16 @@ pub(crate) enum QueueEvent {
     Promote {
         from: usize,
     },
+}
+
+#[cfg(feature = "mlfq-aging")]
+#[derive(Clone, Copy)]
+#[repr(i64)]
+pub(crate) enum WaitWakeDecision {
+    Granted = 1,
+    FairnessSkip = 2,
+    Consumed = 3,
+    Cancelled = 4,
 }
 
 #[derive(Clone, Copy)]

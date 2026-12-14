@@ -1,6 +1,6 @@
 # KernelProject
 
-山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前版本为 **v0.9.0 候选版**，基于 KernelProject v0.8.0（`1dd137b`）和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
+山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前源码为 **v0.10.0 阶段二**，基于阶段一提交 `4b072ad` 和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
 
 内核支持用户态 Shell、系统调用、用户地址空间隔离、定时器抢占、fork/exec/wait、PID 回收及 easy-fs 文件系统。调度选项为 RR、整 tick MLFQ、累计用时 MLFQ 和累计用时 MLFQ 加 Aging，默认选择 RR。
 
@@ -76,6 +76,14 @@ printf '测试日志目录 %s\n' "$test_dir"
 ```
 
 对照实验使用相同的计算负载与 QEMU 指令计时参数。测量口径、预期与观测结果见[累计用时实验](docs/accounting.md)。
+
+## 独立实验 Q0 唤醒后降到 Q1
+
+新模式 `WAIT_WAKE_Q0_DEMOTION=1` 默认关闭，须关闭阶段二的 `WAIT_WAKE_PRIORITY` 才能启用。历史轨迹、A/B 结果及复现命令见 [Q0 唤醒降级实验](docs/q0-wake-demotion-experiment.md)。
+
+## v0.10.0 阶段二 Q1 等待唤醒实验
+
+实验仅在 `SCHED=mlfq-aging WAIT_WAKE_PRIORITY=1` 下启用，默认关闭。实测结论、验证和复现命令见 [Q1 子进程唤醒优先实验](docs/wait-wake-stage2.md)。
 
 ## v0.9.0 边缘监测网关与 Aging
 

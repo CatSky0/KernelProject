@@ -31,7 +31,18 @@ lazy_static! {
                 )
                 .expect("AGING_MS is out of range"),
             };
-            TaskScheduler::new(crate::timer::tick_units(), units)
+            let policy = TaskScheduler::new(crate::timer::tick_units(), units);
+            #[cfg(not(feature = "mlfq-starvation-test"))]
+            let policy = policy
+                .with_wait_wake_priority(matches!(
+                    option_env!("KERNEL_WAIT_WAKE_PRIORITY"),
+                    Some("1")
+                ))
+                .with_q0_demotion_priority(matches!(
+                    option_env!("KERNEL_WAIT_WAKE_Q0_DEMOTION"),
+                    Some("1")
+                ));
+            policy
         };
         #[cfg(not(feature = "mlfq-runtime"))]
         let policy = TaskScheduler::new();
@@ -146,7 +157,12 @@ pub(super) fn on_block(_task: &TaskControlBlock, _target: isize) -> BlockedSlice
     scheduler.on_block()
 }
 
-pub(super) fn on_wake(task: Arc<TaskControlBlock>, slice: BlockedSlice, _child: &TaskControlBlock) {
+pub(super) fn on_wake(
+    task: Arc<TaskControlBlock>,
+    slice: BlockedSlice,
+    _child: &TaskControlBlock,
+    child_exited: bool,
+) {
     let now = crate::timer::get_time();
     #[cfg(feature = "trace")]
     task.trace.identity(task.getpid()).record(
@@ -155,7 +171,9 @@ pub(super) fn on_wake(task: Arc<TaskControlBlock>, slice: BlockedSlice, _child: 
         _child.trace.id as i64,
         _child.getpid(),
     );
-    SCHEDULER.exclusive_access().on_wake(task, slice, now);
+    SCHEDULER
+        .exclusive_access()
+        .on_wake(task, slice, now, child_exited);
 }
 
 pub(super) fn on_exit(

@@ -148,7 +148,7 @@ class Timeline:
     def step(self, event):
         time, task_id, kind, level, arg = event.time, event.task, event.kind, event.level, event.arg0
         if (task_id <= 0 or event.pid <= 0 or level not in range(3)
-                or (kind not in ("WAKEUP", "MARK") and event.arg1 != 0)):
+                or (kind not in ("WAKEUP", "MARK", "WAIT_WAKE") and event.arg1 != 0)):
             raise ValueError("invalid task, PID, priority or reserved argument")
         if self.meta["policy"] == "rr" and level != 0:
             raise ValueError("RR priority must be zero")
@@ -179,6 +179,11 @@ class Timeline:
             return
         if level != task.level:
             raise ValueError("priority changed without a policy event")
+        if kind == "WAIT_WAKE":
+            expected = {1: "stopped", 2: "stopped", 3: "ready", 4: "ready"}
+            if level != 1 or event.arg1 <= 0 or expected.get(arg) != task.state:
+                raise ValueError("invalid WAIT_WAKE decision")
+            return
         if kind == "MARK" and task.state == "running" and self.running == task_id and arg > 0:
             return
         if kind == "READY" and task.state in ("created", "stopped") and arg == 0:

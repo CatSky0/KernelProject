@@ -5,6 +5,8 @@ mod event;
 
 use self::buffer::Buffer;
 use self::event::Event;
+#[cfg(feature = "mlfq-aging")]
+pub(crate) use self::event::WaitWakeDecision;
 pub(crate) use self::event::{Cause, Kind, QueueEvent};
 use crate::sync::UPSafeCell;
 use crate::timer::get_time;
@@ -72,6 +74,12 @@ impl TaskTrace {
         }
         let (kind, level, arg) = match event {
             QueueEvent::Ready(level) => (Kind::Ready, level, 0),
+            #[cfg(feature = "mlfq-aging")]
+            QueueEvent::WaitWake { outcome, remaining } => {
+                self.identity(pid)
+                    .record(now, Kind::WaitWake, outcome as i64, remaining);
+                return;
+            }
             #[cfg(feature = "mlfq")]
             QueueEvent::Demote { from, to } => (Kind::Demote, to, from as i64),
             #[cfg(feature = "mlfq-aging")]

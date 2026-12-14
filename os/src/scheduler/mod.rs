@@ -52,7 +52,7 @@ pub(crate) trait SchedulingPolicy<T> {
     #[cfg_attr(test, allow(dead_code))]
     fn on_block(&mut self) -> Self::BlockedSlice;
     #[cfg_attr(test, allow(dead_code))]
-    fn on_wake(&mut self, task: T, slice: Self::BlockedSlice, now: usize);
+    fn on_wake(&mut self, task: T, slice: Self::BlockedSlice, now: usize, child_exited: bool);
 
     #[cfg(feature = "trace")]
     fn set_trace_hook(&mut self, hook: TraceHook<T>);

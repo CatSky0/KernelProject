@@ -11,6 +11,8 @@ use super::experiment::{AccountingExperiment, AccountingRun};
 #[cfg(feature = "mlfq-starvation-test")]
 use super::starvation::{Background, Foreground, Probe, Report, Role};
 use super::{ReadyReason, SchedulingPolicy};
+#[cfg(all(feature = "trace", feature = "mlfq-aging"))]
+use crate::trace::WaitWakeDecision;
 use alloc::collections::VecDeque;
 
 const QUANTA: [usize; 3] = [1, 2, 4];
@@ -19,6 +21,8 @@ const LOWEST_LEVEL: usize = QUANTA.len() - 1;
 pub(crate) struct TimeSlice {
     level: usize,
     remaining: usize,
+    #[cfg(feature = "mlfq-aging")]
+    wait_wake_pending: bool,
     #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
     wait: ReadyTime,
     #[cfg(feature = "mlfq-starvation-test")]
@@ -40,6 +44,8 @@ impl TimeSlice {
         Self {
             level: 0,
             remaining: initial_budget,
+            #[cfg(feature = "mlfq-aging")]
+            wait_wake_pending: false,
             #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
             wait: ReadyTime::default(),
             #[cfg(feature = "mlfq-starvation-test")]
@@ -74,6 +80,12 @@ pub(crate) struct Mlfq<T> {
     aging_threshold: usize,
     #[cfg(feature = "mlfq-aging")]
     last_aging_check: Option<usize>,
+    #[cfg(feature = "mlfq-aging")]
+    wait_wake_priority: bool,
+    #[cfg(feature = "mlfq-aging")]
+    q0_demotion_priority: bool,
+    #[cfg(feature = "mlfq-aging")]
+    q1_ordinary_due: bool,
     #[cfg(feature = "mlfq-starvation-test")]
     probe: Option<Probe>,
     #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
@@ -102,6 +114,12 @@ impl<T> Mlfq<T> {
             aging_threshold,
             #[cfg(feature = "mlfq-aging")]
             last_aging_check: None,
+            #[cfg(feature = "mlfq-aging")]
+            wait_wake_priority: false,
+            #[cfg(feature = "mlfq-aging")]
+            q0_demotion_priority: false,
+            #[cfg(feature = "mlfq-aging")]
+            q1_ordinary_due: false,
             #[cfg(feature = "mlfq-starvation-test")]
             probe: None,
             #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
@@ -109,6 +127,19 @@ impl<T> Mlfq<T> {
             #[cfg(feature = "mlfq-accounting-test")]
             experiment: None,
         }
+    }
+
+    #[cfg(all(feature = "mlfq-aging", not(feature = "mlfq-starvation-test")))]
+    pub(crate) fn with_wait_wake_priority(mut self, enabled: bool) -> Self {
+        self.wait_wake_priority = enabled;
+        self
+    }
+
+    #[cfg(all(feature = "mlfq-aging", not(feature = "mlfq-starvation-test")))]
+    pub(crate) fn with_q0_demotion_priority(mut self, enabled: bool) -> Self {
+        assert!(!(self.wait_wake_priority && enabled));
+        self.q0_demotion_priority = enabled;
+        self
     }
 
     #[cfg(feature = "mlfq-starvation-test")]
@@ -232,6 +263,16 @@ impl<T> Mlfq<T> {
                 if entry.slice.wait.current(now) >= self.aging_threshold
                     && self.aging_threshold != usize::MAX
                 {
+                    if entry.slice.wait_wake_pending {
+                        entry.slice.wait_wake_pending = false;
+                        #[cfg(feature = "trace")]
+                        self.observe_wait_wake(
+                            &entry.task,
+                            now,
+                            WaitWakeDecision::Cancelled,
+                            entry.slice.remaining,
+                        );
+                    }
                     #[cfg(feature = "trace")]
                     self.observe(
                         &entry.task,
@@ -330,6 +371,15 @@ impl<T> Mlfq<T> {
         }
     }
 
+    #[cfg(all(feature = "trace", feature = "mlfq-aging"))]
+    fn observe_wait_wake(&self, task: &T, now: usize, outcome: WaitWakeDecision, remaining: usize) {
+        self.observe(
+            task,
+            now,
+            crate::trace::QueueEvent::WaitWake { outcome, remaining },
+        );
+    }
+
     /// Test ABI: level [1:0], remaining ticks [4:2], completed full dispatches
     /// at Q0/Q1/Q2 [7:5], higher-priority preemptions before expiry [15:8].
     #[cfg(all(feature = "mlfq-test", not(feature = "mlfq-runtime")))]
@@ -346,7 +396,65 @@ impl<T> Mlfq<T> {
 }
 
 impl<T> Mlfq<T> {
-    fn enqueue_slice(&mut self, task: T, mut slice: TimeSlice, preempted: bool, _now: usize) {
+    #[cfg(feature = "mlfq-aging")]
+    fn offer_wait_wake(&self, _task: &T, slice: &mut TimeSlice, _now: usize) {
+        if self.ready[1].is_empty() {
+            return;
+        }
+        let skip = self.q1_ordinary_due
+            || self.ready[1]
+                .iter()
+                .any(|entry| entry.slice.wait_wake_pending);
+        slice.wait_wake_pending = !skip;
+        #[cfg(feature = "trace")]
+        let outcome = if skip {
+            WaitWakeDecision::FairnessSkip
+        } else {
+            WaitWakeDecision::Granted
+        };
+        #[cfg(feature = "trace")]
+        self.observe_wait_wake(_task, _now, outcome, slice.remaining);
+    }
+
+    fn pop_ready(&mut self, _now: usize) -> Option<ReadyTask<T>> {
+        #[cfg(feature = "mlfq-aging")]
+        if (self.wait_wake_priority || self.q0_demotion_priority)
+            && self.ready[0].is_empty()
+            && !self.ready[1].is_empty()
+        {
+            // At most one marked entry stays at its ordinary queue position
+            // until selection. Only an actual overtake creates a fairness debt.
+            let queue = &mut self.ready[1];
+            let index = queue
+                .iter()
+                .position(|entry| entry.slice.wait_wake_pending)
+                .unwrap_or(0);
+            let mut entry = queue.remove(index).unwrap();
+            self.q1_ordinary_due = index > 0;
+            if entry.slice.wait_wake_pending {
+                entry.slice.wait_wake_pending = false;
+                #[cfg(feature = "trace")]
+                let outcome = if index > 0 {
+                    WaitWakeDecision::Consumed
+                } else {
+                    WaitWakeDecision::Cancelled
+                };
+                #[cfg(feature = "trace")]
+                self.observe_wait_wake(&entry.task, _now, outcome, entry.slice.remaining);
+            }
+            return Some(entry);
+        }
+        self.ready.iter_mut().find_map(VecDeque::pop_front)
+    }
+
+    fn enqueue_slice(
+        &mut self,
+        task: T,
+        mut slice: TimeSlice,
+        preempted: bool,
+        _now: usize,
+        _child_exit: bool,
+    ) {
         #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
         slice.wait.enter(_now);
         // An interrupted slice gets its unused budget and keeps its place in
@@ -384,6 +492,10 @@ impl<T> Mlfq<T> {
             }
             slice.level = (slice.level + 1).min(LOWEST_LEVEL);
             slice.remaining = QUANTA[slice.level] * self.units_per_tick;
+            #[cfg(feature = "mlfq-aging")]
+            if self.q0_demotion_priority && _child_exit && slice.level == 1 {
+                self.offer_wait_wake(&task, &mut slice, _now);
+            }
         }
         #[cfg(feature = "trace")]
         self.observe(&task, _now, crate::trace::QueueEvent::Ready(slice.level));
@@ -426,7 +538,13 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
         {
             self.experiment_mut(slot).yields += 1;
         }
-        self.enqueue_slice(task, slice, matches!(reason, ReadyReason::Preempted), _now);
+        self.enqueue_slice(
+            task,
+            slice,
+            matches!(reason, ReadyReason::Preempted),
+            _now,
+            false,
+        );
     }
 
     fn on_block(&mut self) -> TimeSlice {
@@ -435,15 +553,23 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
         self.running.take().expect("stop without dispatch")
     }
 
-    fn on_wake(&mut self, task: T, slice: TimeSlice, now: usize) {
-        self.enqueue_slice(task, slice, false, now);
+    fn on_wake(&mut self, task: T, slice: TimeSlice, now: usize, _child_exited: bool) {
+        #[cfg(feature = "mlfq-aging")]
+        let slice = {
+            let mut slice = slice;
+            if self.wait_wake_priority && _child_exited && slice.level == 1 && slice.remaining > 0 {
+                self.offer_wait_wake(&task, &mut slice, now);
+            }
+            slice
+        };
+        self.enqueue_slice(task, slice, false, now, _child_exited);
     }
 
     fn dequeue(&mut self, _now: usize) -> Option<T> {
         assert!(self.running.is_none(), "dispatch still active");
         #[cfg(feature = "mlfq-aging")]
         self.check_aging(_now);
-        let ReadyTask { task, slice } = self.ready.iter_mut().find_map(VecDeque::pop_front)?;
+        let ReadyTask { task, slice } = self.pop_ready(_now)?;
         #[cfg(all(feature = "mlfq-test", not(feature = "mlfq-runtime")))]
         let slice = TimeSlice {
             dispatch_ticks: 0,

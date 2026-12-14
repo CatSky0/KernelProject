@@ -1,0 +1,404 @@
+diff --git a/delivery/provenance.txt b/delivery/provenance.txt
+--- a/delivery/provenance.txt
++++ b/delivery/provenance.txt
+@@ -1,9 +1,38 @@
+-Stage 2 source export from the uploaded 4b072ad baseline.
+-Uploaded baseline ZIP SHA-256: 573d3112ffb957e44aad30d09c165c2ae634b7474952a275662494e08004c3c2
+-A/B measured source fingerprint: bf04b25cc0ac5cae90d8d0f443feaf05403b3849dfc8580e14463ab7ae193141
+-Delivered source fingerprint: ce613432ab13976971848d30b9e2e4296c907ffaeefffde3f7a812fda5bbc720
+-Separate results ZIP SHA-256: 408bc7fd8e354a8a93cbb1d6261df7c43fb21f42e72f9701381746c9707ea9fe
+-Fingerprints cover os, user, easy-fs, easy-fs-fuse and rust-toolchain.toml, excluding build outputs.
+-Restoring the 4b072ad os/tests/wait_trace.py reproduces the recorded A/B fingerprint exactly.
+-The patch includes the post-A/B host checker adjustment and documentation; delivery/ is packaging metadata.
+-The kernel, strategy, workload and experiment runner match the measured source.
++Q0 wake-to-Q1 experiment, host analysis repair
++
++Stage-two kernel-source baseline ZIP SHA-256
++5311a7933a8c54fbf504b761904132aa02e208f539a9712f0a67c3ced9889134
++
++Source fingerprint used for the original Q0 pilot and formal A/B runs
++7a5e75ad8eed93fffffe1dd3ac28da4d424af85dad9e8b75981d752d8b33fdd2
++
++Source fingerprint after this host-only repair
++66181c8abfeec8084a9a82af1c850bb8745225a94a07ea0968936185378d1978
++
++Original pilot/plan.json SHA-256
++22655f9c0f35d25305208f69a570113d8b0f13486c9bfdc9782c1d0ef27a8fcb
++
++Original formal/plan.json SHA-256
++575a6bdab6097ca1b4ee14aa9fae85c78eb604a0cb7c14e57d42c62ee16601c8
++
++Original Q0 results ZIP SHA-256
++f4b355a2430a84b89cef21a04c9e8045b336a1112b36dff5ae5d5313ecc139e0
++
++Source fingerprints use the experiment's Linux path ordering and cover os/,
++user/, easy-fs/, easy-fs-fuse/ and rust-toolchain.toml. Build directories
++and Python caches are excluded, as are documentation and delivery metadata.
++
++Changes from the measured Q0 source
++- os/scripts/compare-wait-wake.py: nullable first-wave wait, metric-specific paired
++  counts, and separate guest-boot, chain-hit and priority-consumption counts.
++- os/scripts/replay-wait-wake-q0.py: reanalyze saved serial captures and compare
++  existing tables and processed files with the original evidence.
++- os/tests/wait_wake_summary.py: five missing-data and count tests.
++- docs/q0-wake-demotion-experiment.md: repair scope, verification and commands.
++- delivery/: replace the earlier stage-two description and patch with this record
++  and measured-to-delivered.patch. The patch excludes itself.
++
++The Rust kernel, Makefile switch defaults and gateway workload match the measured
++version byte for byte. The 22 saved boots were replayed offline, and no QEMU
++process was launched for this repair. Original experiment inputs and results,
++including both plan.json files, retain their recorded hashes.
+diff --git a/docs/q0-wake-demotion-experiment.md b/docs/q0-wake-demotion-experiment.md
+--- a/docs/q0-wake-demotion-experiment.md
++++ b/docs/q0-wake-demotion-experiment.md
+@@ -73,4 +73,20 @@
+ 
+ 最终通过 28 项 Rust 单测、29 项 Python 单测、17 次 QEMU 回归、8 次旧追踪专项及 5 次等待专项（四种默认策略和开启组）。开启组的等待专项验证了三条匹配子进程退出至回收的事件链。两个开关同时启用或在 RR 下启用新开关，构建检查按预期拒绝。
+ 
++## 分析工具补修与离线复验
++
++若任一组没有第一波目标链，`runs.csv` 中该轮的 Q1 等待字段为空。配对表仅在同一对 A/B 都有该指标时写入差值。`summary.csv` 的 `n` 分别记录每组该指标的有效轮数和 B−A 的有效配对数。有效数为零时，中位数和范围留空。`counts.csv` 分别记录 guest 成功启动并完成程序、分析通过、首波目标链命中，以及优待实际消耗的轮数。优待授予不计作实际触发。
++
++使用已保存的 2 轮排错与 20 轮正式串口完成离线复验。原有逐轮表、配对差值和汇总中的 4487 个单元格一致，220 个逐轮分析文件一致。相对批次时间和配对差的 CSV 逐字节一致。正式 A/B 各有 10 次成功启动及 10 次目标链命中，实际触发分别为 0 次和 10 次。测试覆盖 A 缺值、B 缺值、两组缺值、有效差值计数、真实零值和三类计数分离。
++
++实测与修复后的源指纹及其差异见 `delivery/provenance.txt` 和 `delivery/measured-to-delivered.patch`。原始串口、配对结果和 `plan.json` 保留原样。本次修复没有重新启动 QEMU。
++
++```bash
++python3 -B os/tests/wait_wake_summary.py -v
++# 指向解压后的原 Q0 实验结果包
++evidence=/path/to/original-q0-wake-results
++python3 -B os/scripts/replay-wait-wake-q0.py "$evidence/pilot" --out artifacts/offline-pilot
++python3 -B os/scripts/replay-wait-wake-q0.py "$evidence/formal" --out artifacts/offline-formal
++```
++
+ 本队新增设计文档采用 CC BY-SA 4.0。
+diff --git a/os/scripts/compare-wait-wake.py b/os/scripts/compare-wait-wake.py
+--- a/os/scripts/compare-wait-wake.py
++++ b/os/scripts/compare-wait-wake.py
+@@ -19,6 +19,7 @@
+ require = stage1.require
+ METRICS = ("issue_to_return", "issue_to_dispatch", "exit_to_reap", "coordinator_ready")
+ SCOPES = ("all", "first_burst", "round_2", "round_3", "round_4")
++FIRST_WAVE_WAIT = "first_wave_chain_q1_wait_ms"
+ 
+ 
+ def wakeups(events, coordinator, hz, enabled, q0_demotion=False):
+@@ -125,9 +126,9 @@
+         chains = history.first_wave(capture.events, queries, hz)
+         require(len(chains) <= 1, "multiple first-wave Q0 wake chains")
+         write_json(directory / "first-wave-q0.json", {"chains": chains})
++        stats["first_wave_q0_hits"] = len(chains)
+         stats["first_wave_q0_consumed"] = sum(chain["opportunity_consumed"] for chain in chains)
+-        if chains:
+-            stats["first_wave_chain_q1_wait_ms"] = chains[0]["q1_ready_wait_ms"]
++        stats[FIRST_WAVE_WAIT] = chains[0]["q1_ready_wait_ms"] if chains else None
+     for phase, scope in enumerate(SCOPES):
+         subset = [r for r in queries if phase == 0 or r["logical_round"] == phase]
+         for metric in METRICS:
+@@ -137,31 +138,60 @@
+     return stats
+ 
+ 
++def numeric(value):
++    return isinstance(value, (int, float)) and not isinstance(value, bool)
++
++
++def run_counts(rows):
++    for mode in ("A", "B"):
++        group = [r for r in rows if r["mode"] == mode]
++        valid = [r for r in group if r["status"] == "success"]
++        yield dict(mode=mode, planned_runs=len(group),
++                   boot_success_runs=sum(r.get("boot_success") == 1 for r in group),
++                   validated_runs=len(valid),
++                   first_wave_chain_hit_runs=sum(r.get("first_wave_q0_hits", 0) > 0 for r in valid),
++                   first_wave_priority_triggered_runs=sum(r.get("first_wave_q0_consumed", 0) > 0 for r in valid),
++                   priority_triggered_runs=sum(r.get("wake_consumed", 0) > 0 for r in valid),
++                   priority_consumption_events=sum(r.get("wake_consumed", 0) for r in valid))
++
++
+ def summarize(out, rows):
+     csv_output(out / "runs.csv", rows)
++    csv_output(out / "counts.csv", list(run_counts(rows)))
++    successful = [r for r in rows if r["status"] == "success"]
++    metrics = list(dict.fromkeys(key for r in successful for key, value in r.items()
++                                 if key not in {"pair", "position", "boot_success"}
++                                 and (numeric(value) or key == FIRST_WAVE_WAIT)))
++    if FIRST_WAVE_WAIT not in metrics and any("first_wave_q0_consumed" in r for r in successful):
++        metrics.append(FIRST_WAVE_WAIT)
+     by_pair = {}
+     for r in rows:
+         by_pair.setdefault(r["pair"], {})[r["mode"]] = r
+     pairs = []
+     for i, runs in sorted(by_pair.items()):
+-        a, b = runs["A"], runs["B"]
+-        row = dict(pair=i, order=a["order"], status="incomplete", A_status=a["status"], B_status=b["status"])
+-        if a["status"] == b["status"] == "success":
++        a, b = runs.get("A", {}), runs.get("B", {})
++        row = dict(pair=i, order=(a or b)["order"], status="incomplete",
++                   A_status=a.get("status"), B_status=b.get("status"))
++        row.update(dict.fromkeys(metrics))
++        if a.get("status") == b.get("status") == "success":
+             row["status"] = "success"
+-            row.update({key: b[key] - a[key] for key in a
+-                        if isinstance(a[key], (int, float)) and key not in {"pair", "position"}})
++            for key in metrics:
++                before, after = a.get(key), b.get(key)
++                if numeric(before) and numeric(after):
++                    row[key] = after - before
+         pairs.append(row)
+     csv_output(out / "paired-deltas-B-minus-A.csv", pairs)
+     valid = [p for p in pairs if p["status"] == "success"]
+     summary = []
+-    for label, group in (("A", [r for r in rows if r["mode"] == "A" and r["status"] == "success"]),
+-                         ("B", [r for r in rows if r["mode"] == "B" and r["status"] == "success"]),
++    for label, group in (("A", [r for r in successful if r["mode"] == "A"]),
++                         ("B", [r for r in successful if r["mode"] == "B"]),
+                          ("B-A", valid)):
+-        for key, val in (group[0] if group else {}).items():
+-            if isinstance(val, (int, float)) and key not in {"pair", "position"}:
+-                values = [r[key] for r in group]
+-                summary.append(dict(group=label, metric=key, n=len(values), median=median(values),
+-                                    min=min(values), max=max(values)))
++        for key in metrics:
++            values = [r[key] for r in group if numeric(r.get(key))]
++            summary.append(dict(group=label, metric=key, n=len(values),
++                                median=median(values) if values else None,
++                                min=min(values) if values else None,
++                                max=max(values) if values else None))
+     csv_output(out / "summary.csv", summary or [{"status": "no valid results"}])
+ 
+ 
+@@ -209,7 +239,7 @@
+             raw.mkdir()
+             serial = raw / "serial.log"
+             config = configs[mode]
+-            record = dict(run=run, pair=pair, mode=mode, position=position, order=order)
++            record = dict(run=run, pair=pair, mode=mode, position=position, order=order, boot_success=0)
+             metadata = {**plan, **config, **record, "wait_wake_priority": int(mode == "B" and not q0_demotion),
+                         "wait_wake_q0_demotion": int(mode == "B" and q0_demotion)}
+             write_json(raw / "run.json", {**metadata, "status": "running"})
+@@ -222,6 +252,7 @@
+                     kernel = build.OS_DIR / config["kernel"]
+                     require(sha256(kernel) == config["kernel_sha256"], "ELF changed before launch")
+                     runner.run(build.OS_DIR, serial, "mlfq-aging", "gateway_burst", True, command=config["boot_command"])
++                    record["boot_success"] = 1
+                     require(sha256(kernel) == config["kernel_sha256"], "ELF changed during boot")
+                     checksum = sha256(serial)
+                     stats = replay(serial, out / "processed" / run, {"serial_sha256": checksum}, mode, q0_demotion)
+@@ -239,7 +270,11 @@
+     passed = sum(r["status"] == "success" for r in rows)
+     field = "first_wave_q0_consumed" if q0_demotion else "coordinator_wake_consumed"
+     activations = sum(r.get(field, 0) for r in rows if r["mode"] == "B")
+-    print(f"{passed}/{len(rows)} boots validated; {field} in B: {activations}")
++    for count in run_counts(rows):
++        print(f"{count['mode']}: {count['boot_success_runs']}/{count['planned_runs']} booted; "
++              f"{count['validated_runs']} validated; {count['first_wave_chain_hit_runs']} first-wave hits; "
++              f"{count['priority_triggered_runs']} priority-triggered runs; "
++              f"{count['first_wave_priority_triggered_runs']} first-wave priority-triggered runs")
+     return int(passed != len(rows) or activations == 0)
+ 
+ 
+diff --git a/os/scripts/replay-wait-wake-q0.py b/os/scripts/replay-wait-wake-q0.py
+new file mode 100644
+--- /dev/null
++++ b/os/scripts/replay-wait-wake-q0.py
+@@ -0,0 +1,101 @@
++#!/usr/bin/env python3
++"""Reanalyze a saved Q0 A/B trial directory without building or booting a guest."""
++
++import argparse
++import csv
++import json
++from pathlib import Path
++
++from benchmark_common import load_neighbor, sha256
++
++tool = load_neighbor("compare-wait-wake")
++require = tool.require
++
++
++def read_csv(path):
++    with path.open(encoding="utf-8", newline="") as stream:
++        return list(csv.DictReader(stream))
++
++
++def compare_existing_table(old, new, key, added_keys=()):
++    previous, replayed = read_csv(old), read_csv(new)
++    indexed = {tuple(row[k] for k in key): row for row in replayed}
++    identities = {tuple(row[k] for k in key) for row in previous}
++    require(len(previous) == len(identities) and len(replayed) == len(indexed)
++            and identities <= indexed.keys() and indexed.keys() - identities == set(added_keys),
++            f"{old.name}: unexpected rows in replay")
++    cells = 0
++    for row in previous:
++        identity = tuple(row[k] for k in key)
++        current = indexed.get(identity, {})
++        for field, value in row.items():
++            require(current.get(field) == value, f"{old.name}: {identity} {field} changed")
++            cells += 1
++    return cells
++
++
++def compare_processed(old, new):
++    previous = sorted(path.relative_to(old) for path in old.rglob("*") if path.is_file())
++    current = sorted(path.relative_to(new) for path in new.rglob("*") if path.is_file())
++    require(previous == current, f"{old.name}: processed file list changed")
++    for path in previous:
++        require((old / path).read_text(encoding="utf-8") == (new / path).read_text(encoding="utf-8"),
++                f"{old.name}: {path} changed")
++    return len(previous)
++
++
++def replay_trial(saved, out):
++    saved, out = saved.resolve(), out.resolve()
++    require(not out.is_relative_to(saved) and not saved.is_relative_to(out),
++            "output and original evidence directories must be separate")
++    require(not out.exists() or not any(out.iterdir()), "choose an empty output directory")
++    plan_path = saved / "plan.json"
++    plan_sha = sha256(plan_path)
++    plan = json.loads(plan_path.read_text(encoding="utf-8"))
++    require(plan["experiment"] == "q0-demotion-wait-wake", "not a saved Q0 A/B experiment")
++    previous = read_csv(saved / "runs.csv")
++    require(len(previous) == plan["pairs"] * 2
++            and len({row["run"] for row in previous}) == len(previous), "unexpected saved run count")
++    (out / "processed").mkdir(parents=True)
++    records = []
++    compared_files = 0
++    for old in previous:
++        run = old["run"]
++        raw = saved / "raw" / run
++        meta = json.loads((raw / "run.json").read_text(encoding="utf-8"))
++        require(all(str(meta[key]) == old[key] for key in ("run", "pair", "mode", "position", "order", "status"))
++                and meta["source_sha256"] == plan["source_sha256"] and meta["wait_wake_priority"] == 0
++                and meta["wait_wake_q0_demotion"] == int(old["mode"] == "B"), f"{run}: inconsistent run metadata")
++        require(meta["status"] == "success", f"{run}: saved data did not complete its original validation")
++        processed = out / "processed" / run
++        scores = tool.replay(raw / "serial.log", processed, meta, meta["mode"], q0_demotion=True)
++        compared_files += compare_processed(saved / "processed" / run, processed)
++        records.append({**{key: meta[key] for key in ("run", "pair", "mode", "position", "order", "status", "reason")},
++                        "boot_success": 1, **scores, "host_elapsed_seconds": meta["host_elapsed_seconds"]})
++    tool.summarize(out, records)
++    cells = compare_existing_table(saved / "runs.csv", out / "runs.csv", ("run",))
++    name = "paired-deltas-B-minus-A.csv"
++    cells += compare_existing_table(saved / name, out / name, ("pair",))
++    cells += compare_existing_table(saved / "summary.csv", out / "summary.csv", ("group", "metric"),
++                                   [(group, "first_wave_q0_hits") for group in ("A", "B", "B-A")])
++    require(sha256(plan_path) == plan_sha, "original plan changed during replay")
++    receipt = dict(mode="offline-serial-replay", measured_source_sha256=plan["source_sha256"],
++                   original_plan_sha256=plan_sha, reanalyzed_runs=len(records),
++                   unchanged_existing_table_cells=cells, unchanged_processed_files=compared_files,
++                   counts=list(tool.run_counts(records)),
++                   boot_success_basis="the saved successful guest and trace result; no new boot")
++    (out / "replay-verification.json").write_text(json.dumps(receipt, indent=2) + "\n",
++                                                  encoding="utf-8", newline="\n")
++    print(f"{saved.name}: replayed {len(records)} saved boots; {cells} original table cells and "
++          f"{compared_files} processed files matched")
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("saved_trial", type=Path)
++    parser.add_argument("--out", type=Path, required=True)
++    args = parser.parse_args()
++    try:
++        replay_trial(args.saved_trial, args.out)
++    except (OSError, ValueError, KeyError) as error:
++        parser.exit(1, f"Replay failed: {error}\n")
+diff --git a/os/tests/wait_wake_summary.py b/os/tests/wait_wake_summary.py
+new file mode 100644
+--- /dev/null
++++ b/os/tests/wait_wake_summary.py
+@@ -0,0 +1,92 @@
++"""Host tests for missing first-wave measurements and independent outcome counts."""
++
++import csv
++from pathlib import Path
++import sys
++from tempfile import TemporaryDirectory
++import unittest
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
++from benchmark_common import load_neighbor
++
++tool = load_neighbor("compare-wait-wake")
++WAIT = tool.FIRST_WAVE_WAIT
++
++
++def run(pair, mode, wait=None, *, boot=1, status="success", consumed=0):
++    result = dict(pair=pair, mode=mode, order="AB", position=1 if mode == "A" else 2,
++                  status=status, boot_success=boot)
++    if status == "success":
++        result.update(first_wave_q0_hits=int(wait is not None), first_wave_q0_consumed=consumed,
++                      wake_consumed=consumed, elapsed_ms=100 if mode == "A" else 105)
++        if wait is not None:
++            result[WAIT] = wait
++    return result
++
++
++class SummaryTests(unittest.TestCase):
++    def summarize(self, records):
++        with TemporaryDirectory() as directory:
++            dest = Path(directory)
++            tool.summarize(dest, records)
++            tables = {}
++            for name in ("runs", "summary", "paired-deltas-B-minus-A", "counts"):
++                with (dest / f"{name}.csv").open(encoding="utf-8", newline="") as stream:
++                    tables[name] = list(csv.DictReader(stream))
++            return tables
++
++    def test_missing_wait_on_b(self):
++        data = self.summarize([run(1, "A", 180), run(1, "B")])
++        self.assertEqual([row[WAIT] for row in data["runs"]], ["180", ""])
++        self.check_null_delta(data, a="180", b="")
++
++    def test_missing_wait_on_a(self):
++        data = self.summarize([run(1, "A"), run(1, "B", 3, consumed=1)])
++        self.assertEqual([row[WAIT] for row in data["runs"]], ["", "3"])
++        self.check_null_delta(data, a="", b="3")
++
++    def test_missing_wait_on_both(self):
++        data = self.summarize([run(1, "A"), run(1, "B")])
++        self.check_null_delta(data, a="", b="")
++
++    def check_null_delta(self, data, a, b):
++        [pair] = data["paired-deltas-B-minus-A"]
++        self.assertEqual((pair["status"], pair[WAIT], pair["elapsed_ms"]), ("success", "", "5"))
++        rows = {r["group"]: r for r in data["summary"] if r["metric"] == WAIT}
++        self.assertEqual((rows["A"]["n"], rows["A"]["median"]), (str(int(bool(a))), a))
++        self.assertEqual((rows["B"]["n"], rows["B"]["median"]), (str(int(bool(b))), b))
++        self.assertEqual([rows["B-A"][key] for key in ("n", "median", "min", "max")], ["0", "", "", ""])
++
++    def test_only_complete_metric_pairs_contribute_and_zero_is_a_measurement(self):
++        data = self.summarize([
++            run(1, "A", None), run(1, "B", None),
++            run(2, "A", 12), run(2, "B", 0, consumed=1),
++            run(3, "A", 90), run(3, "B", None),
++            run(4, "A", None), run(4, "B", 8),
++        ])
++        self.assertEqual([r[WAIT] for r in data["paired-deltas-B-minus-A"]], ["", "-12", "", ""])
++        summary = {(r["group"], r["metric"]): r for r in data["summary"]}
++        self.assertEqual(summary["A", WAIT]["n"], "2")
++        self.assertEqual(summary["B", WAIT]["n"], "2")
++        self.assertEqual(summary["B-A", WAIT]["n"], "1")
++        self.assertEqual(summary["B-A", WAIT]["median"], "-12")
++        self.assertEqual(summary["B-A", "elapsed_ms"]["n"], "4")
++
++    def test_separate_boot_hit_and_trigger_counts(self):
++        data = self.summarize([
++            run(1, "A", 180), run(1, "B", 3, consumed=1),
++            run(2, "A", status="failed"), run(2, "B"),
++            run(3, "A", boot=0, status="not_run"), run(3, "B", 11),
++        ])
++        a, b = data["counts"]
++        keys = ("planned_runs", "boot_success_runs", "validated_runs",
++                "first_wave_chain_hit_runs", "first_wave_priority_triggered_runs",
++                "priority_triggered_runs", "priority_consumption_events")
++        self.assertEqual([a[k] for k in keys], ["3", "2", "1", "1", "0", "0", "0"])
++        self.assertEqual([b[k] for k in keys], ["3", "3", "3", "2", "1", "1", "1"])
++        self.assertEqual([r["status"] for r in data["paired-deltas-B-minus-A"]],
++                         ["success", "incomplete", "incomplete"])
++
++
++if __name__ == "__main__":
++    unittest.main()

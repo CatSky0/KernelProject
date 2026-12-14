@@ -1,0 +1,38 @@
+Q0 wake-to-Q1 experiment, host analysis repair
+
+Stage-two kernel-source baseline ZIP SHA-256
+5311a7933a8c54fbf504b761904132aa02e208f539a9712f0a67c3ced9889134
+
+Source fingerprint used for the original Q0 pilot and formal A/B runs
+7a5e75ad8eed93fffffe1dd3ac28da4d424af85dad9e8b75981d752d8b33fdd2
+
+Source fingerprint after this host-only repair
+66181c8abfeec8084a9a82af1c850bb8745225a94a07ea0968936185378d1978
+
+Original pilot/plan.json SHA-256
+22655f9c0f35d25305208f69a570113d8b0f13486c9bfdc9782c1d0ef27a8fcb
+
+Original formal/plan.json SHA-256
+575a6bdab6097ca1b4ee14aa9fae85c78eb604a0cb7c14e57d42c62ee16601c8
+
+Original Q0 results ZIP SHA-256
+f4b355a2430a84b89cef21a04c9e8045b336a1112b36dff5ae5d5313ecc139e0
+
+Source fingerprints use the experiment's Linux path ordering and cover os/,
+user/, easy-fs/, easy-fs-fuse/ and rust-toolchain.toml. Build directories
+and Python caches are excluded, as are documentation and delivery metadata.
+
+Changes from the measured Q0 source
+- os/scripts/compare-wait-wake.py: nullable first-wave wait, metric-specific paired
+  counts, and separate guest-boot, chain-hit and priority-consumption counts.
+- os/scripts/replay-wait-wake-q0.py: reanalyze saved serial captures and compare
+  existing tables and processed files with the original evidence.
+- os/tests/wait_wake_summary.py: five missing-data and count tests.
+- docs/q0-wake-demotion-experiment.md: repair scope, verification and commands.
+- delivery/: replace the earlier stage-two description and patch with this record
+  and measured-to-delivered.patch. The patch excludes itself.
+
+The Rust kernel, Makefile switch defaults and gateway workload match the measured
+version byte for byte. The 22 saved boots were replayed offline, and no QEMU
+process was launched for this repair. Original experiment inputs and results,
+including both plan.json files, retain their recorded hashes.

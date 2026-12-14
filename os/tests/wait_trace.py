@@ -21,8 +21,18 @@ def check(path):
     reaps = {event.task: index for index, event in enumerate(events) if event.kind == "REAP"}
     blocks = [(i, e) for i, e in enumerate(events) if e.task == parent.task and e.kind == "BLOCK"]
     wakes = [(i, e) for i, e in enumerate(events) if e.task == parent.task and e.kind == "WAKEUP"]
-    assert [event.arg0 for _, event in wakes] == [children[code].task for code in (33, 34, -3)]
-    assert len(blocks) == len(wakes) == 3
+    expected = [children[code].task for code in (33, 34, -3)]
+    fault = children[-3].task
+    preexit = all(event.arg0 != fault for _, event in wakes)
+    if preexit:
+        created, = (i for i, event in enumerate(events) if event.task == fault and event.kind == "CREATE")
+        assert created < exits[fault] < reaps[fault]
+        assert all(not (created < i < reaps[fault]) for i, _ in blocks)
+        assert any(event.kind == "DISPATCH" and event.task == parent.task
+                   for event in events[exits[fault] + 1:reaps[fault]])
+        expected.pop()
+    assert [event.arg0 for _, event in wakes] == expected
+    assert len(blocks) == len(wakes) == len(expected)
     assert exits[children[31].task] < reaps[children[31].task] < blocks[0][0]
     assert blocks[0][0] < exits[children[32].task] < exits[children[33].task]
     for (begin, block), (end, wake) in zip(blocks, wakes):
@@ -32,7 +42,8 @@ def check(path):
         own = [event.kind for event in events[end + 1:reaps[wake.arg0]] if event.task == parent.task]
         assert "READY" in own and "DISPATCH" in own and own.index("READY") < own.index("DISPATCH")
     assert blocks[1][1].arg0 == -1
-    print(f"{path.name}: verified 3 BLOCK → child EXIT → WAKEUP → READY → DISPATCH → REAP chains")
+    suffix = "; verified fault EXIT before direct REAP without BLOCK or WAKEUP" if preexit else ""
+    print(f"{path.name}: verified {len(expected)} BLOCK → child EXIT → WAKEUP → READY → DISPATCH → REAP chains{suffix}")
 
 
 if __name__ == "__main__":

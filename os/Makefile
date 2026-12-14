@@ -1,6 +1,29 @@
 TARGET := riscv64gc-unknown-none-elf
 SCHED ?= rr
 AGING_MS ?= 200
+WAIT_WAKE_PRIORITY ?= 0
+WAIT_WAKE_Q0_DEMOTION ?= 0
+ifneq ($(WAIT_WAKE_Q0_DEMOTION),0)
+ifneq ($(WAIT_WAKE_Q0_DEMOTION),1)
+$(error WAIT_WAKE_Q0_DEMOTION must be 0 or 1)
+endif
+ifneq ($(SCHED),mlfq-aging)
+$(error WAIT_WAKE_Q0_DEMOTION=1 requires SCHED=mlfq-aging)
+endif
+ifneq ($(WAIT_WAKE_PRIORITY),0)
+$(error WAIT_WAKE_Q0_DEMOTION=1 requires WAIT_WAKE_PRIORITY=0)
+endif
+WAIT_WAKE_SUFFIX := -wait-wake-q0
+endif
+ifneq ($(WAIT_WAKE_PRIORITY),0)
+ifneq ($(WAIT_WAKE_PRIORITY),1)
+$(error WAIT_WAKE_PRIORITY must be 0 or 1)
+endif
+ifneq ($(SCHED),mlfq-aging)
+$(error WAIT_WAKE_PRIORITY=1 requires SCHED=mlfq-aging)
+endif
+WAIT_WAKE_SUFFIX := -wait-wake
+endif
 ifeq ($(SCHED),rr)
 SCHED_FLAGS := --no-default-features
 else ifeq ($(SCHED),mlfq)
@@ -30,7 +53,7 @@ ifeq ($(BENCH),1)
 SCHED_FLAGS += --features benchmark
 BENCH_SUFFIX := -bench
 endif
-KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)$(BENCH_SUFFIX)$(TARGET_SUFFIX)
+KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)$(BENCH_SUFFIX)$(WAIT_WAKE_SUFFIX)$(TARGET_SUFFIX)
 KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
 INIT ?= initproc
 FS_IMG := ../user/target/$(TARGET)/release/$(INIT).img
@@ -51,7 +74,7 @@ endif
 build: kernel fs-img
 
 kernel:
-	KERNEL_AGING_MS="$(AGING_MS)" cargo build --release --locked --target-dir $(KERNEL_TARGET_DIR) $(SCHED_FLAGS)
+	KERNEL_AGING_MS="$(AGING_MS)" KERNEL_WAIT_WAKE_PRIORITY="$(WAIT_WAKE_PRIORITY)" KERNEL_WAIT_WAKE_Q0_DEMOTION="$(WAIT_WAKE_Q0_DEMOTION)" cargo build --release --locked --target-dir $(KERNEL_TARGET_DIR) $(SCHED_FLAGS)
 
 fs-img:
 	$(MAKE) -C ../user build

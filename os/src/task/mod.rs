@@ -113,7 +113,7 @@ pub(crate) fn block_current_on_child(target: isize) {
     schedule(task_cx);
 }
 
-fn wake_child_waiter(parent: Arc<TaskControlBlock>, child: &TaskControlBlock) {
+fn wake_child_waiter(parent: Arc<TaskControlBlock>, child: &TaskControlBlock, child_exited: bool) {
     let mut inner = parent.inner_exclusive_access();
     if !inner
         .child_wait
@@ -126,7 +126,7 @@ fn wake_child_waiter(parent: Arc<TaskControlBlock>, child: &TaskControlBlock) {
     debug_assert!(inner.task_status == TaskStatus::Blocked);
     inner.task_status = TaskStatus::Ready;
     drop(inner);
-    manager::on_wake(parent, wait.slice, child);
+    manager::on_wake(parent, wait.slice, child, child_exited);
 }
 
 /// Exit the current 'Running' task and run the next task in task list.
@@ -194,10 +194,10 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     inner.memory_set.recycle_data_pages();
     drop(inner);
     if let Some(parent) = parent.and_then(|parent| parent.upgrade()) {
-        wake_child_waiter(parent, &task);
+        wake_child_waiter(parent, &task, true);
     }
     if let Some(child) = adopted_zombie {
-        wake_child_waiter(INITPROC.clone(), &child);
+        wake_child_waiter(INITPROC.clone(), &child, false);
     }
     // **** release current PCB
     // drop task manually to maintain rc correctly
