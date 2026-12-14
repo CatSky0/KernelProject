@@ -20,6 +20,8 @@ PROGRAMS = {
     "trace_priority_tests": b"[trace-priority] ALL PASSED",
     "benchmark_tests": b"[benchmark] ALL PASSED",
     "wait_tests": b"[wait-tests] ALL PASSED",
+    "gateway_normal": b"[gateway] ALL PASSED",
+    "gateway_burst": b"[gateway] ALL PASSED",
 }
 
 

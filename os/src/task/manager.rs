@@ -23,15 +23,14 @@ lazy_static! {
         let policy = TaskScheduler::new(crate::timer::tick_units());
         #[cfg(feature = "mlfq-aging")]
         let policy = {
-            let milliseconds = option_env!("KERNEL_AGING_MS")
-                .unwrap_or("200")
-                .parse()
-                .expect("invalid AGING_MS");
-            let units = crate::scheduler::milliseconds_to_units(
-                milliseconds,
-                crate::device_tree::clock_freq(),
-            )
-            .expect("AGING_MS is out of range");
+            let units = match option_env!("KERNEL_AGING_MS").unwrap_or("200") {
+                "off" => usize::MAX,
+                value => crate::scheduler::milliseconds_to_units(
+                    value.parse().expect("invalid AGING_MS"),
+                    crate::device_tree::clock_freq(),
+                )
+                .expect("AGING_MS is out of range"),
+            };
             TaskScheduler::new(crate::timer::tick_units(), units)
         };
         #[cfg(not(feature = "mlfq-runtime"))]
@@ -242,7 +241,7 @@ pub(crate) fn starvation_command(op: usize, owner: usize, value: usize) -> isize
     let mut policy = SCHEDULER.exclusive_access();
     match op {
         0 => isize::from(policy.begin_starvation(owner)),
-        1 => policy.starvation_progress(value),
+        1 => policy.starvation_progress(value, crate::timer::get_time()),
         2 => policy.launch_starvation(owner, value, crate::timer::get_time()),
         3 => isize::from(policy.can_spawn_foreground()),
         _ => -1,

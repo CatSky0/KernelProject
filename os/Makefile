@@ -30,7 +30,7 @@ ifeq ($(BENCH),1)
 SCHED_FLAGS += --features benchmark
 BENCH_SUFFIX := -bench
 endif
-KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)$(BENCH_SUFFIX)
+KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)$(BENCH_SUFFIX)$(TARGET_SUFFIX)
 KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
 INIT ?= initproc
 FS_IMG := ../user/target/$(TARGET)/release/$(INIT).img

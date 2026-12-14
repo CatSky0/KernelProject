@@ -45,6 +45,10 @@ KernelProject 基于 [rCore-Tutorial-v3 第六章](https://github.com/rcore-os/r
 
 基线为用户提供的 KernelProject v0.7.0 源码。进程表、用户地址检查、僵尸进程回收、异常退出、重设父进程和上下文切换沿用原工程及其 rCore 来源。本版新增子进程等待条件和唤醒处理、阻塞期间的配额保存、真实 BLOCK/WAKEUP 事件、生命周期归因计数和实验脚本。阻塞等待是标准操作系统机制。新增实现和文档分别沿用 GPL-3.0 与 CC BY-SA 4.0。
 
+## v0.9.0 增量
+
+基线为上传的 KernelProject v0.8.0 源码 `1dd137b`。调度队列、累计 CPU 记账、Aging 机制、进程等待和事件缓冲沿用原工程。新增模拟网关、应用事件标记、固定窗口统计和结果核验脚本。历史记录由程序公式生成。新增实现按 GPL-3.0 分发，新增设计文档采用 CC BY-SA 4.0。
+
 ## 外部依赖
 
 `virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[virtio-drivers 的许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)

@@ -102,6 +102,10 @@ pub fn trace_control(operation: usize, argument: usize) -> isize {
     syscall(SYSCALL_TRACE, [operation, argument, 0])
 }
 
+pub fn trace_mark(code: usize, value: usize) -> isize {
+    syscall(1006, [code, value, 0])
+}
+
 pub fn benchmark_control(operation: usize, argument: usize) -> isize {
     syscall(1005, [operation, argument, 0])
 }

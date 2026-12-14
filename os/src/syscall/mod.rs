@@ -30,6 +30,8 @@ const SYSCALL_ACCOUNTING_FINISH: usize = 1002;
 const SYSCALL_STARVATION: usize = 1003;
 #[cfg(feature = "trace")]
 const SYSCALL_TRACE: usize = 1004;
+#[cfg(feature = "trace")]
+const SYSCALL_TRACE_MARK: usize = 1006;
 #[cfg(feature = "benchmark")]
 const SYSCALL_BENCHMARK: usize = 1005;
 
@@ -56,6 +58,8 @@ pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
         SYSCALL_FORK => sys_fork(),
         SYSCALL_EXEC => sys_exec(args[0] as *const u8),
         SYSCALL_WAITPID => sys_waitpid(args[0] as isize, args[1] as *mut i32, args[2]),
+        #[cfg(feature = "trace")]
+        SYSCALL_TRACE_MARK => crate::trace::mark(args[0], args[1]),
         #[cfg(feature = "trace")]
         SYSCALL_TRACE => crate::trace::control(
             crate::task::current_task().unwrap().trace.id,

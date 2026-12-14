@@ -1,6 +1,6 @@
 # KernelProject
 
-山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前版本为 **v0.8.0**，基于 KernelProject v0.7.0 和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
+山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前版本为 **v0.9.0 候选版**，基于 KernelProject v0.8.0（`1dd137b`）和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
 
 内核支持用户态 Shell、系统调用、用户地址空间隔离、定时器抢占、fork/exec/wait、PID 回收及 easy-fs 文件系统。调度选项为 RR、整 tick MLFQ、累计用时 MLFQ 和累计用时 MLFQ 加 Aging，默认选择 RR。
 
@@ -76,6 +76,17 @@ printf '测试日志目录 %s\n' "$test_dir"
 ```
 
 对照实验使用相同的计算负载与 QEMU 指令计时参数。测量口径、预期与观测结果见[累计用时实验](docs/accounting.md)。
+
+## v0.9.0 边缘监测网关与 Aging
+
+网关有 `gateway_normal` 和 `gateway_burst` 两种逻辑到达计划。它们执行相同的查询、记录批处理和历史分析，通过追踪导出请求发出、首次获派和结果返回时间。普通内核保留 200 ms 默认 Aging 阈值。四档对照保留相同的调度配额和累计 CPU 记账。
+
+```bash
+python3 os/scripts/compare-aging.py --quick --out artifacts/aging-quick
+python3 os/scripts/compare-aging.py --runs 10 --jobs 6 --out artifacts/aging-full
+```
+
+详见 [网关负载与 Aging 实测](docs/gateway-aging.md)。
 
 ## v0.8.0 等待机制对照
 

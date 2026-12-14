@@ -18,6 +18,11 @@ pub use syscall::benchmark_control;
 pub use syscall::scheduler_test_snapshot;
 #[doc(hidden)]
 pub use syscall::trace_control;
+pub mod gateway;
+
+pub fn trace_mark(code: usize, value: usize) -> isize {
+    syscall::trace_mark(code, value)
+}
 #[doc(hidden)]
 pub use syscall::{finish_accounting_experiment, start_accounting_experiment};
 #[doc(hidden)]

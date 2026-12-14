@@ -112,6 +112,20 @@ impl Identity {
     }
 }
 
+/// Allow a captured descendant to log an application event in its own lifecycle.
+pub(crate) fn mark(code: usize, value: usize) -> isize {
+    if !(1..=i64::MAX as usize).contains(&code) {
+        return -1;
+    }
+    let task = crate::task::current_task().unwrap();
+    let identity = task.trace.identity(task.getpid());
+    if !identity.active() {
+        return -1;
+    }
+    identity.record(get_time(), Kind::Mark, code as i64, value);
+    0
+}
+
 pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
     let mut buffer = TRACE.exclusive_access();
     match (op, arg) {

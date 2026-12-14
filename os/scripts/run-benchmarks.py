@@ -52,12 +52,12 @@ def machine_config(command):
     return normalized
 
 
-def make_variant(out, selected):
+def make_variant(out, selected, aging_ms="200", target_suffix=""):
     sched, trace, bench = selected
-    opts = [f"SCHED={sched}", f"TRACE={trace}", f"BENCH={bench}", "AGING_MS=200",
-            "ICOUNT=1", "SNAPSHOT=1"]
+    opts = [f"SCHED={sched}", f"TRACE={trace}", f"BENCH={bench}", f"AGING_MS={aging_ms}",
+            "ICOUNT=1", "SNAPSHOT=1", f"TARGET_SUFFIX={target_suffix}"]
     command = ["make", "--no-print-directory", "kernel", *opts]
-    build = out / "build" / f"{sched}-{trace}-{bench}.log"
+    build = out / "build" / f"{sched}-{trace}-{bench}{target_suffix}.log"
     with build.open("wb") as log:
         subprocess.run(command, cwd=OS_DIR, stdout=log, stderr=subprocess.STDOUT, check=True)
     rendered = subprocess.check_output(
@@ -66,7 +66,7 @@ def make_variant(out, selected):
     boot = shlex.split(rendered)
     if not boot or "-snapshot" not in boot or "-icount" not in boot:
         raise ValueError("expected snapshot and fixed QEMU instruction counting")
-    elf = OS_DIR / "target" / (sched + ("-trace" if trace else "") + ("-bench" if bench else ""))
+    elf = OS_DIR / "target" / (sched + ("-trace" if trace else "") + ("-bench" if bench else "") + target_suffix)
     elf = elf / TARGET / "release" / "os"
     return {"build_command": command, "build_parameters": opts, "boot_command": boot,
             "qemu_config": machine_config(boot), "kernel_sha256": sha256(elf), "kernel": str(elf)}

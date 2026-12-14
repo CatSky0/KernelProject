@@ -73,7 +73,8 @@ pub fn main() -> i32 {
     if trace {
         assert_eq!(trace_control(0, 8192), 0);
     }
-    let deadline = get_time() + LIMIT_MS;
+    let start = get_time();
+    let deadline = start + LIMIT_MS;
     let bg = starvation_probe(0, 0);
     assert!(bg >= 0, "use a starvation experiment build");
     if bg == 0 {
@@ -92,16 +93,17 @@ pub fn main() -> i32 {
     };
     reap(front, deadline);
     reap(bg, deadline);
-    loop {
+    let complete = loop {
+        let now = get_time();
         match starvation_probe(4, 0) {
-            0 => break,
+            0 => break now,
             1 => {
                 assert!(get_time() < deadline, "foreground descendants not reaped");
                 yield_();
             }
             _ => panic!("foreground pressure validation failed"),
         }
-    }
+    };
     if trace {
         assert_eq!(trace_control(2, 0), 0);
         assert_eq!(trace_control(3, 0), 0);
@@ -111,5 +113,6 @@ pub fn main() -> i32 {
         FRONT_TASKS, FRONT_STEPS, BG_STEPS
     );
     println!("[starvation] ALL PASSED");
+    println!("[starvation] total_ms={}", complete - start);
     0
 }

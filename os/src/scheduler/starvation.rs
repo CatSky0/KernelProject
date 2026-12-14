@@ -20,6 +20,7 @@ struct Window {
     start: usize,
     background: Background,
     progress: usize,
+    fixed_progress: usize,
     max_wait: usize,
     dispatches: usize,
 }
@@ -31,6 +32,7 @@ pub(crate) struct Report {
     pub(crate) max_wait: usize,
     pub(crate) boosts: usize,
     pub(crate) progress: usize,
+    pub(crate) fixed_progress: usize,
     pub(crate) dispatches: usize,
 }
 
@@ -78,9 +80,19 @@ impl Probe {
             start: now,
             background,
             progress: self.progress,
+            fixed_progress: 0,
             max_wait: 0,
             dispatches: 0,
         });
+    }
+
+    pub(super) fn record_progress(&mut self, progress: usize, now: usize) {
+        self.progress = self.progress.max(progress);
+        if let Some(window) = self.window.as_mut()
+            && now.wrapping_sub(window.start) <= crate::device_tree::clock_freq() / 2
+        {
+            window.fixed_progress = self.progress - window.progress;
+        }
     }
 
     pub(super) fn register(&mut self, role: Role, pid: usize) {
@@ -131,6 +143,7 @@ impl Probe {
             max_wait: window.max_wait.max(background.current_wait.min(duration)),
             boosts: background.boosts - window.background.boosts,
             progress: self.progress - window.progress,
+            fixed_progress: window.fixed_progress,
             dispatches: window.dispatches,
         });
     }

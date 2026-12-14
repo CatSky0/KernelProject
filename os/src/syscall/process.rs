@@ -120,7 +120,7 @@ pub(super) fn sys_starvation(op: usize, value: usize) -> isize {
         return match crate::task::take_starvation(owner) {
             Ok((background, front)) => {
                 println!(
-                    "[starvation] hz={} duration={} bg_cpu={} bg_ready={} bg_max_wait={} bg_boosts={} bg_progress={} bg_dispatches={}",
+                    "[starvation] hz={} duration={} bg_cpu={} bg_ready={} bg_max_wait={} bg_boosts={} bg_progress={} bg_dispatches={} progress_500={}",
                     crate::device_tree::clock_freq(),
                     background.duration,
                     background.cpu,
@@ -128,7 +128,8 @@ pub(super) fn sys_starvation(op: usize, value: usize) -> isize {
                     background.max_wait,
                     background.boosts,
                     background.progress,
-                    background.dispatches
+                    background.dispatches,
+                    background.fixed_progress
                 );
                 println!(
                     "[starvation] spawned={} exited={} reaped={} failed={} first_q0={} lower_dispatches={} gaps={} response_total={} response_max={}",

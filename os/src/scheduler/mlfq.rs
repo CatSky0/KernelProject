@@ -91,7 +91,7 @@ impl<T> Mlfq<T> {
         let units_per_tick = 1;
         assert!(units_per_tick > 0 && units_per_tick <= usize::MAX / QUANTA[LOWEST_LEVEL]);
         #[cfg(feature = "mlfq-aging")]
-        assert!(aging_threshold > 0 && aging_threshold <= usize::MAX / 2);
+        assert!(aging_threshold == usize::MAX || (1..=usize::MAX / 2).contains(&aging_threshold));
         Self {
             ready: core::array::from_fn(|_| VecDeque::new()),
             running: None,
@@ -177,12 +177,12 @@ impl<T> Mlfq<T> {
     }
 
     #[cfg(feature = "mlfq-starvation-test")]
-    pub(crate) fn starvation_progress(&mut self, progress: usize) -> isize {
+    pub(crate) fn starvation_progress(&mut self, progress: usize, now: usize) -> isize {
         if self.running.as_ref().and_then(|slice| slice.role) != Some(Role::Background) {
             return -1;
         }
         let probe = self.probe.as_mut().unwrap();
-        probe.progress = probe.progress.max(progress);
+        probe.record_progress(progress, now);
         isize::from(probe.report.is_some())
     }
 
@@ -229,7 +229,9 @@ impl<T> Mlfq<T> {
         for level in (1..=LOWEST_LEVEL).rev() {
             for _ in 0..self.ready[level].len() {
                 let mut entry = self.ready[level].pop_front().unwrap();
-                if entry.slice.wait.current(now) >= self.aging_threshold {
+                if entry.slice.wait.current(now) >= self.aging_threshold
+                    && self.aging_threshold != usize::MAX
+                {
                     #[cfg(feature = "trace")]
                     self.observe(
                         &entry.task,
