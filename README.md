@@ -1,8 +1,32 @@
-# KernelProject
+# KernelProject v0.11.0
 
-山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前源码为 **v0.10.0 阶段二**，基于阶段一提交 `4b072ad` 和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
+本版本围绕内核运行状态的可观察性与交互体验进行完善，新增进程状态查询、调度器监控、物理内存统计、时间片超额统计及交互式 Shell，完善文件系统操作、自动化回归测试与性能分析工具。
+
+山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。v0.11.0 从 v0.10.0 源码快照 `62df560` 继续开发，沿用 rCore-Tutorial-v3 第六章的基础结构，使用 Rust 在 QEMU `virt` 单核环境运行。
+
+## 现场演示
+
+**Windows** 用户解压完整演示包后，可在已配置 RustOS 发行版的电脑上双击 `start-demo.cmd`。**WSL2 或 Linux** 用户在项目根目录执行 `bash run-demo.sh`。需要 `qemu-system-riscv64`，演示包自带内核和磁盘。源码包首次启动需要 Rust 构建环境。
+
+看到 `kp[/] >>` 后，按顺序逐条输入以下命令。
+
+```text
+help
+free
+demo
+ps
+free
+gateway normal
+gateway burst
+```
+
+在 `demo` 中，把三个 READY 进程的 PID 与 `ready PIDs` 对照。演示结束后，观察进程回收及物理页使用量的变化。最后两条命令展示同样 24 个短查询分散到达和集中到达时的返回时间。详见[演示指南和测量口径](docs/v011-shell.md)。
+
+按 **Ctrl+A**，松开后按 **x** 退出 QEMU。演示使用临时磁盘，重启会还原。`bash run-demo.sh rr` 可以换成轮转策略。修改源码后请用 `make demo` 重新构建，`bash run-demo.sh` 优先加载归档中的预编译版本。
 
 内核支持用户态 Shell、系统调用、用户地址空间隔离、定时器抢占、fork/exec/wait、PID 回收及 easy-fs 文件系统。调度选项为 RR、整 tick MLFQ、累计用时 MLFQ 和累计用时 MLFQ 加 Aging，默认选择 RR。
+
+完整演示包可打开 `guide.html`，离线查看四个预编译内核的实测串口输出和讲解。测试结果见 [v0.11.0 验收记录](docs/v011-verification.md)。
 
 ## 工程结构
 
@@ -10,6 +34,8 @@
 | --- | --- |
 | `os/src/scheduler/` | 调度策略接口、RR 和三级 MLFQ |
 | `os/src/task/` | 进程控制块、PID、状态转换、就绪队列适配和上下文切换 |
+| `os/src/task/monitor.rs`、`os/src/inspect_abi.rs` | 运行计数、内核快照与两侧共享的系统调用编号 |
+| `user/src/bin/user_shell.rs`、`user/src/shell/` | 中文帮助、终端编辑、程序启动和文件命令 |
 | `os/src/trap/`、`os/src/timer.rs`、`os/src/syscall/` | 陷入、时钟、系统调用与调度入口 |
 | `os/src/mm/`、`os/src/fs/`、`os/src/drivers/` | SV39 内存管理、文件访问、VirtIO 块设备 |
 | `user/` | 用户库、initproc、Shell 和用户态测试程序 |
@@ -35,6 +61,8 @@ make -C os run SCHED=mlfq-aging AGING_MS=200
 `SCHED=rr` 使用 Cargo 默认策略。`SCHED=mlfq` 使用 v0.3.0 的整 tick 配额。`SCHED=mlfq-runtime` 用 RISC-V 时间计数器扣减实际派发区间。各模式的内核产物位于各自的 `os/target/<模式>/` 目录。用户程序和文件系统镜像共用路径，请顺序构建和测试。
 
 ## WSL2 完整验收
+
+v0.11.0 从仓库根目录运行 `bash os/scripts/test-v011.sh`。脚本顺序执行历史回归、八组串口交互和八组网关追踪分析。以下为历史版本的分项入口。旧版实验数据保留原版本含义。
 
 ```bash
 logs=$(mktemp -d)

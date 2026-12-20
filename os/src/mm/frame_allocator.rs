@@ -44,6 +44,8 @@ trait FrameAllocator {
 }
 /// an implementation for frame allocator
 pub struct StackFrameAllocator {
+    start: usize,
+    peak: usize,
     current: usize,
     end: usize,
     recycled: Vec<usize>,
@@ -51,6 +53,7 @@ pub struct StackFrameAllocator {
 
 impl StackFrameAllocator {
     pub fn init(&mut self, l: PhysPageNum, r: PhysPageNum) {
+        self.start = l.0;
         self.current = l.0;
         self.end = r.0;
         println!("last {} Physical Frames.", self.end - self.current);
@@ -59,20 +62,26 @@ impl StackFrameAllocator {
 impl FrameAllocator for StackFrameAllocator {
     fn new() -> Self {
         Self {
+            start: 0,
+            peak: 0,
             current: 0,
             end: 0,
             recycled: Vec::new(),
         }
     }
     fn alloc(&mut self) -> Option<PhysPageNum> {
-        if let Some(ppn) = self.recycled.pop() {
-            Some(ppn.into())
+        let ppn = if let Some(ppn) = self.recycled.pop() {
+            ppn
         } else if self.current == self.end {
-            None
+            return None;
         } else {
             self.current += 1;
-            Some((self.current - 1).into())
-        }
+            self.current - 1
+        };
+        self.peak = self
+            .peak
+            .max(self.current - self.start - self.recycled.len());
+        Some(ppn.into())
     }
     fn dealloc(&mut self, ppn: PhysPageNum) {
         let ppn = ppn.0;
@@ -86,6 +95,14 @@ impl FrameAllocator for StackFrameAllocator {
 }
 
 type FrameAllocatorImpl = StackFrameAllocator;
+
+/// Managed frames only. This excludes firmware and the kernel image/heap.
+pub(crate) fn frame_counts() -> (usize, usize, usize, usize) {
+    let a = FRAME_ALLOCATOR.exclusive_access();
+    let total = a.end - a.start;
+    let free = a.end - a.current + a.recycled.len();
+    (total, total - free, free, a.peak)
+}
 
 lazy_static! {
     /// frame allocator instance through lazy_static!

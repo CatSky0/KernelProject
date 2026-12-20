@@ -12,6 +12,11 @@ pub(crate) struct RoundRobin<T> {
 }
 
 impl<T> RoundRobin<T> {
+    #[cfg(not(test))]
+    pub(crate) fn ready_tasks(&self) -> impl Iterator<Item = (usize, &T)> {
+        self.ready.iter().map(|task| (0, task))
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             ready: VecDeque::new(),

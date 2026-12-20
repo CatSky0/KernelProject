@@ -19,7 +19,7 @@ const QUANTA: [usize; 3] = [1, 2, 4];
 const LOWEST_LEVEL: usize = QUANTA.len() - 1;
 
 pub(crate) struct TimeSlice {
-    level: usize,
+    pub(crate) level: usize,
     remaining: usize,
     #[cfg(feature = "mlfq-aging")]
     wait_wake_pending: bool,
@@ -70,6 +70,9 @@ struct ReadyTask<T> {
 }
 
 pub(crate) struct Mlfq<T> {
+    // Exhaustion samples, total overrun and largest overrun, in timebase units.
+    #[cfg(feature = "mlfq-runtime")]
+    pub(crate) overruns: [[usize; 3]; QUANTA.len()],
     ready: [VecDeque<ReadyTask<T>>; QUANTA.len()],
     // Metadata follows the task. The processor owns the running task itself.
     running: Option<TimeSlice>,
@@ -95,6 +98,27 @@ pub(crate) struct Mlfq<T> {
 }
 
 impl<T> Mlfq<T> {
+    #[cfg(not(test))]
+    pub(crate) fn ready_tasks(&self) -> impl Iterator<Item = (usize, &T)> {
+        self.ready
+            .iter()
+            .flatten()
+            .map(|e| (e.slice.level, &e.task))
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn active_level(&self) -> usize {
+        self.running
+            .as_ref()
+            .expect("inspection requires a running task")
+            .level
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn quanta(&self) -> [usize; 3] {
+        QUANTA
+    }
+
     pub(crate) fn new(
         #[cfg(feature = "mlfq-runtime")] units_per_tick: usize,
         #[cfg(feature = "mlfq-aging")] aging_threshold: usize,
@@ -105,6 +129,8 @@ impl<T> Mlfq<T> {
         #[cfg(feature = "mlfq-aging")]
         assert!(aging_threshold == usize::MAX || (1..=usize::MAX / 2).contains(&aging_threshold));
         Self {
+            #[cfg(feature = "mlfq-runtime")]
+            overruns: [[0; 3]; QUANTA.len()],
             ready: core::array::from_fn(|_| VecDeque::new()),
             running: None,
             units_per_tick,
@@ -306,6 +332,15 @@ impl<T> Mlfq<T> {
         #[cfg(feature = "mlfq-runtime")]
         {
             let slice = self.running.as_mut().expect("sampling without task");
+            // Count the first crossing only. A later requeue sample of this
+            // same exhausted slice must not count a second exhaustion.
+            if slice.remaining != 0 && elapsed >= slice.remaining {
+                let excess = elapsed - slice.remaining;
+                let stat = &mut self.overruns[slice.level];
+                stat[0] = stat[0].saturating_add(1);
+                stat[1] = stat[1].saturating_add(excess);
+                stat[2] = stat[2].max(excess);
+            }
             slice.remaining = slice.remaining.saturating_sub(elapsed);
             #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
             {

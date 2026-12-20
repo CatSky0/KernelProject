@@ -16,6 +16,12 @@ pub struct Inode {
 }
 
 impl Inode {
+    /// Logical byte count from the on-disk inode, without reading file contents.
+    pub fn byte_size(&self) -> usize {
+        let _guard = self.fs.lock();
+        self.read_disk_inode(|inode| inode.size as usize)
+    }
+
     /// Create a vfs inode
     pub fn new(
         block_id: u32,

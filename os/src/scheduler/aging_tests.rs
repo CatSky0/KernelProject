@@ -25,6 +25,19 @@ fn q1() -> Mlfq<u8> {
 }
 
 #[test]
+fn count_first_budget_exhaustion_per_slice() {
+    let mut policy = q1();
+    assert_eq!(policy.overruns[0], [1, 0, 0]);
+    run(&mut policy, 1, 10);
+    policy.account_running(25);
+    assert_eq!(policy.overruns[1], [0, 0, 0]);
+    policy.account_running(34);
+    policy.account_running(36);
+    assert_eq!(policy.overruns[1], [1, 4, 4]);
+    assert_eq!(policy.overruns[2], [0, 0, 0]);
+}
+
+#[test]
 fn below_threshold_stays_in_q1() {
     let mut policy = q1();
     policy.check_aging(209);

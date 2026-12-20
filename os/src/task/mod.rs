@@ -16,6 +16,7 @@
 //! might not be what you expect.
 mod context;
 mod manager;
+pub(crate) mod monitor;
 mod pid;
 mod processor;
 mod switch;
@@ -76,6 +77,8 @@ fn return_current_to_ready_queue(reason: ReadyReason, polling: bool) {
     let task_cx_ptr = &mut task_inner.task_cx as *mut TaskContext;
     // Change status to Ready
     task_inner.task_status = TaskStatus::Ready;
+    task_inner.usage.stop();
+    monitor::requeue(&reason, polling);
     drop(task_inner);
     // ---- release current PCB
 
@@ -106,6 +109,8 @@ pub(crate) fn block_current_on_child(target: isize) {
     debug_assert!(inner.child_wait.is_none());
     inner.child_wait = Some(ChildWait { target, slice });
     inner.task_status = TaskStatus::Blocked;
+    inner.usage.stop();
+    monitor::blocked();
     let task_cx = &mut inner.task_cx as *mut TaskContext;
     drop(inner);
     // The parent's child list owns this task while its kernel stack is parked.
@@ -125,6 +130,7 @@ fn wake_child_waiter(parent: Arc<TaskControlBlock>, child: &TaskControlBlock, ch
     let wait = inner.child_wait.take().unwrap();
     debug_assert!(inner.task_status == TaskStatus::Blocked);
     inner.task_status = TaskStatus::Ready;
+    monitor::woken();
     drop(inner);
     manager::on_wake(parent, wait.slice, child, child_exited);
 }
@@ -161,6 +167,7 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     let mut inner = task.inner_exclusive_access();
     // Change status to Zombie
     inner.task_status = TaskStatus::Zombie;
+    inner.usage.stop();
     // Record exit code
     inner.exit_code = exit_code;
     let parent = inner.parent.clone();

@@ -1,6 +1,6 @@
 [package]
 name = "os"
-version = "0.9.0"
+version = "0.11.0"
 authors = ["Yifan Wu <shinbokuow@163.com>"]
 edition = "2024"
 

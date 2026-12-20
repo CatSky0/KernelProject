@@ -5,11 +5,12 @@ import argparse
 from collections import Counter, defaultdict
 import csv
 from functools import lru_cache
+import hashlib
 from pathlib import Path
 import re
 import statistics
 
-from benchmark_common import MODES, checksum, expected_steps, load_neighbor, read_json, sha256, write_json
+from benchmark_common import MODES, SHELL_RESULT, checksum, expected_steps, load_neighbor, read_json, write_json
 
 trace = load_neighbor("analyze-trace")
 expected_checksum = lru_cache(maxsize=64)(checksum)
@@ -26,6 +27,15 @@ RUN_METRICS = (
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def checked_serial(raw, expected_hash):
+    """Check the exact recorded bytes before decoding any guest output."""
+    require(hashlib.sha256(raw).hexdigest() == expected_hash, "raw serial SHA-256 mismatch")
+    result = SHELL_RESULT.search(raw)
+    require(result is not None, "guest completion not recorded")
+    require(result[1] == b"0", "non-zero guest exit status")
+    return raw.decode("utf-8", "replace")
 
 
 def values(line):
@@ -311,9 +321,7 @@ def analyze(directory):
                         ("machine", ("workload", planned["scene"]), kernel_group)),
                     "inconsistent QEMU, input or kernel configuration")
             log = directory / "raw" / planned["id"] / "serial.log"
-            require(sha256(log) == meta["serial_sha256"], "raw serial SHA-256 mismatch")
-            text = log.read_bytes().decode("utf-8", "replace")
-            require(b"exited with code 0\r\n>> " in log.read_bytes(), "guest completion not recorded")
+            text = checked_serial(log.read_bytes(), meta["serial_sha256"])
             if planned["scene"] == "pressure":
                 one_line(text, "[starvation] ALL PASSED")
                 row.update(pressure(text, planned["workload"]))

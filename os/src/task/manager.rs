@@ -11,14 +11,14 @@ use crate::sync::UPSafeCell;
 use alloc::sync::Arc;
 use lazy_static::lazy_static;
 
-type TaskScheduler = ActivePolicy<Arc<TaskControlBlock>>;
+pub(super) type TaskScheduler = ActivePolicy<Arc<TaskControlBlock>>;
 pub(super) type BlockedSlice =
     <TaskScheduler as SchedulingPolicy<Arc<TaskControlBlock>>>::BlockedSlice;
 
 pub(crate) const SCHEDULER_NAME: &str = TaskScheduler::NAME;
 
 lazy_static! {
-    static ref SCHEDULER: UPSafeCell<TaskScheduler> = {
+    pub(super) static ref SCHEDULER: UPSafeCell<TaskScheduler> = {
         #[cfg(all(feature = "mlfq-runtime", not(feature = "mlfq-aging")))]
         let policy = TaskScheduler::new(crate::timer::tick_units());
         #[cfg(feature = "mlfq-aging")]

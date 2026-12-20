@@ -80,7 +80,7 @@ fs-img:
 	$(MAKE) -C ../user build
 	cd ../easy-fs-fuse && cargo run --release --locked -- \
 		-s ../user/src/bin/ -t ../user/target/$(TARGET)/release/ \
-		--init $(INIT) --output $(abspath $(FS_IMG))
+		--init $(INIT) --output "$(CURDIR)/$(FS_IMG)"
 
 run: build
 	$(MAKE) boot SCHED=$(SCHED) TRACE=$(TRACE) BENCH=$(BENCH)

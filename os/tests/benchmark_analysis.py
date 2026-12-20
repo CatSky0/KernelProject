@@ -1,5 +1,6 @@
 """Deterministic checks of experiment planning and statistical validation."""
 
+import hashlib
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,28 @@ analysis = load_neighbor("analyze-benchmarks")
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_serial_accepts_legacy_and_kernelproject_shell(self):
+        for prompt in (b">> ", b"kp[/] >> "):
+            for newline in (b"\r\n", b"\n"):
+                with self.subTest(prompt=prompt, newline=newline):
+                    raw = newline.join((b"[benchmark] ALL PASSED",
+                                        b"Shell: Process 13 exited with code 0", prompt))
+                    self.assertEqual(analysis.checked_serial(raw, hashlib.sha256(raw).hexdigest()),
+                                     raw.decode())
+
+    def test_serial_rejects_partial_failed_or_corrupt_runs(self):
+        start = b"kp[/] >> benchmark_tests\r\n[benchmark] ALL PASSED\r\n"
+        done = b"Shell: Process 3 exited with code 0\r\n"
+        for tail in (b"", done, done + b"kp[/] >>", done + b"unrelated >> ",
+                     done + b"kp[/] >> echo test", b"kp[/] >> ",
+                     b"Shell: Process 3 exited with code -1\nkp[/] >> ",
+                     b"Shell: Process 3 exited with code 1\n>> "):
+            raw = start + tail
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                analysis.checked_serial(raw, hashlib.sha256(raw).hexdigest())
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            analysis.checked_serial(start + done + b"kp[/] >> ", "0" * 64)
+
     def test_seeded_matrix_is_reproducible_and_seed_changes_order(self):
         make = lambda seed: list(runner.matrix(POLICIES, SCENARIOS, 2, seed, None))
         self.assertEqual(make(14), make(14))

@@ -4,11 +4,12 @@
 import argparse
 import os
 from pathlib import Path
-import re
 import selectors
 import signal
 import subprocess
 import time
+
+from benchmark_common import SHELL_READY, SHELL_RESULT
 
 
 PROGRAMS = {
@@ -26,11 +27,10 @@ PROGRAMS = {
 
 
 def run(os_dir, log_path, scheduler, program, trace=False, *, config=None, command=None, timeout=60):
-    result = re.compile(rb"Shell: Process \d+ exited with code (-?\d+)\r?\n")
     scheduler_banner = f"[kernel] scheduler: {scheduler}".encode()
     command = command or [
         "make", "--no-print-directory", "boot", f"SCHED={scheduler}", f"TRACE={int(trace)}",
-        f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests', 'wait_tests'))}",
+        f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests', 'wait_tests', 'gateway_normal', 'gateway_burst'))}",
     ]
     with log_path.open("wb") as log, subprocess.Popen(
         command,
@@ -52,7 +52,7 @@ def run(os_dir, log_path, scheduler, program, trace=False, *, config=None, comma
                 log.write(chunk)
                 log.flush()
                 output.extend(chunk)
-                if not started and b"Rust user shell" in output and b">> " in output:
+                if not started and b"Rust user shell" in output and SHELL_READY.search(output):
                     if scheduler_banner not in output.splitlines():
                         raise RuntimeError(f"Expected the {scheduler} scheduler banner")
                     guest.stdin.write(f"{program}\n".encode())
@@ -62,12 +62,13 @@ def run(os_dir, log_path, scheduler, program, trace=False, *, config=None, comma
                     guest.stdin.write((config + "\n").encode("ascii"))
                     guest.stdin.flush()
                     config = None
-                if started and (exit_status := result.search(output)):
+                if started and output.endswith((b">> ", b">> \n", b">> \r\n")) and (
+                    exit_status := SHELL_RESULT.search(output)
+                ):
                     if exit_status[1] != b"0" or PROGRAMS[program] not in output:
                         raise RuntimeError(f"{program} failed")
-                    if b">> " in output[exit_status.end():]:
-                        print(f"{scheduler}: Shell and {program} passed. Serial log: {log_path}")
-                        return
+                    print(f"{scheduler}: Shell and {program} passed. Serial log: {log_path}")
+                    return
                 if time.monotonic() >= deadline:
                     break
             raise RuntimeError(f"Timed out waiting for the shell or {program}")

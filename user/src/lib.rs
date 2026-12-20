@@ -19,6 +19,28 @@ pub use syscall::scheduler_test_snapshot;
 #[doc(hidden)]
 pub use syscall::trace_control;
 pub mod gateway;
+#[path = "../../os/src/inspect_abi.rs"]
+pub mod inspect_abi;
+pub use syscall::{clock_us, file_size, inspect};
+
+/// A bounded, single-syscall snapshot, allocated off the small user stack.
+pub fn snapshot(op: usize) -> Result<alloc::string::String, isize> {
+    let mut bytes = alloc::vec![0; inspect_abi::LIMIT];
+    let n = inspect(op, &mut bytes);
+    if n < 0 {
+        return Err(n);
+    }
+    bytes.truncate(n as usize);
+    alloc::string::String::from_utf8(bytes).map_err(|_| -1)
+}
+
+pub fn show(op: usize) {
+    match snapshot(op) {
+        Ok(s) => print!("{}", s),
+        Err(-2) => println!("Snapshot exceeds 8192 bytes"),
+        Err(code) => println!("Snapshot error {}", code),
+    }
+}
 
 pub fn trace_mark(code: usize, value: usize) -> isize {
     syscall::trace_mark(code, value)

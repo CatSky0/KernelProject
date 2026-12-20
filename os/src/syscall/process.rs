@@ -102,7 +102,7 @@ pub fn sys_exec(path: *const u8) -> isize {
             return -1;
         }
         let task = current_task().unwrap();
-        task.exec(all_data.as_slice());
+        task.exec(all_data.as_slice(), path);
         0
     } else {
         -1

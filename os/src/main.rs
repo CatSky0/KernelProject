@@ -49,6 +49,7 @@ mod config;
 mod device_tree;
 mod drivers;
 pub mod fs;
+mod inspect_abi;
 pub mod lang_items;
 mod logging;
 pub mod mm;
@@ -93,7 +94,10 @@ pub fn rust_main(_hart_id: usize, dtb_pa: usize) -> ! {
     trap::enable_timer_interrupt();
     timer::set_next_trigger();
     println!("[kernel] scheduler: {}", task::SCHEDULER_NAME);
-    fs::list_apps();
+    println!(
+        "[kernel] KernelProject v{}  /  RV64  /  Sv39  /  easy-fs",
+        env!("CARGO_PKG_VERSION")
+    );
     task::add_initproc();
     task::run_tasks();
     panic!("Unreachable in rust_main!");

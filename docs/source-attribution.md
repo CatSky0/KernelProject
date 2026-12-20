@@ -49,6 +49,14 @@ KernelProject 基于 [rCore-Tutorial-v3 第六章](https://github.com/rcore-os/r
 
 基线为上传的 KernelProject v0.8.0 源码 `1dd137b`。调度队列、累计 CPU 记账、Aging 机制、进程等待和事件缓冲沿用原工程。新增模拟网关、应用事件标记、固定窗口统计和结果核验脚本。历史记录由程序公式生成。新增实现按 GPL-3.0 分发，新增设计文档采用 CC BY-SA 4.0。
 
+## v0.10.0 与 v0.11.0 增量
+
+v0.10.0 基线来自团队提供的 KernelProject 压缩包，与 `62df560fbe81784b8e95e23dc2c7f4d824fbf72a` 的项目文件一致。既有查询返回分析、唤醒实验和历史记录保留在工程内。
+
+v0.11.0 根据团队提出的调度观测与答辩演示需求，由 OpenAI Codex（GPT-6）辅助编写内核统计、系统调用、Shell、模拟网关简报、只读截断修复、测试、启动脚本及说明，并在 WSL2 中执行验证。Shell 沿用本项目原版用户态程序启动流程与 rCore 用户库。模拟网关工作量与轨迹分析源于本项目既有实现。新增代码沿用 GPL-3.0，新增文档采用 CC BY-SA 4.0。该说明记录本次辅助范围，团队提交时请结合实际复核、修改和测试记录更新。
+
+RC2 由 OpenAI Codex 根据团队提供的 ChatGPT 审查文字独立复现并修复主机端完成判定，追加测试和复验材料。修复以原 v0.11.0 源码包为基线，未使用另一份修复包，未改 Rust 实现。
+
 ## 外部依赖
 
 `virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[virtio-drivers 的许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)

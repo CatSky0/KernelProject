@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 POLICIES = ("rr", "mlfq", "mlfq-runtime", "mlfq-aging")
@@ -13,6 +14,15 @@ MODES = ("no-trace", "trace-off", "trace-on")
 BENCH_VERSION = "0.9.0"
 TARGET = "riscv64gc-unknown-none-elf"
 MASK = (1 << 64) - 1
+
+# One serial protocol for both the live runner and archived benchmark logs.
+# A completed command ends with its exit line and the next, idle prompt.
+_PROMPT = rb"(?:kp\[/\] )?>> (?:\r?\n)?\Z"
+SHELL_READY = re.compile(rb"^" + _PROMPT, re.MULTILINE)
+SHELL_RESULT = re.compile(
+    rb"^Shell: Process [0-9]+ exited with code (-?[0-9]+)\r?\n" + _PROMPT,
+    re.MULTILINE,
+)
 
 
 def load_neighbor(name):

@@ -92,6 +92,14 @@ fn file_tests() {
     assert!(descriptor >= 0);
     assert_eq!(write(descriptor as usize, &data), data.len() as isize);
     assert_eq!(close(descriptor as usize), 0);
+    // Both open paths must reject read-only truncation. The full data
+    // comparison below also checks that neither attempt changed the file.
+    for flags in [
+        OpenFlags::RDONLY | OpenFlags::TRUNC,
+        OpenFlags::RDONLY | OpenFlags::CREATE | OpenFlags::TRUNC,
+    ] {
+        assert_eq!(open("baseline_data\0", flags), -1);
+    }
     let descriptor = open("baseline_data\0", OpenFlags::CREATE | OpenFlags::RDONLY);
     let mut actual = vec![0; data.len()];
     assert_eq!(read(descriptor as usize, &mut actual), data.len() as isize);
@@ -214,6 +222,37 @@ fn marked(name: &str) -> bool {
     result == 1
 }
 
+fn inspection_tests() {
+    use user_lib::{clock_us, file_size, inspect, inspect_abi as abi};
+    let before = clock_us();
+    let bytes = unsafe { &mut (*addr_of_mut!(CROSS_PAGE)).0 };
+    assert_eq!(inspect(abi::INFO, &mut bytes[..2]), -2);
+    assert_eq!(inspect(abi::INFO, &mut bytes[..0]), -1);
+    assert_eq!(inspect(usize::MAX, bytes), -1);
+    assert_eq!(raw(abi::INSPECT, [abi::PS, usize::MAX, 64]), -1);
+    assert_eq!(
+        raw(
+            abi::INSPECT,
+            [abi::PS, bytes.as_ptr() as usize, abi::LIMIT + 1]
+        ),
+        -1
+    );
+    let cross = &mut bytes[4093..];
+    for op in [abi::INFO, abi::PS, abi::SCHED, abi::FREE, abi::FILES] {
+        let n = inspect(op, cross);
+        assert!(n > 3);
+        let s = core::str::from_utf8(&cross[..n as usize]).unwrap();
+        assert!(s.ends_with('\n'));
+        if op == abi::PS {
+            assert!(s.contains("baseline_tests"));
+        }
+    }
+    assert!(file_size("hello_world\0") > 0);
+    assert_eq!(file_size("missing_program\0"), -1);
+    assert!(clock_us() >= before);
+    println!("[baseline] inspection, bounds and cross-page output OK");
+}
+
 fn preemption_test() {
     put("timer_ready\0", b"");
     put("timer_done\0", b"");
@@ -249,6 +288,7 @@ pub fn main() -> i32 {
     process_tests();
     file_tests();
     argument_tests();
+    inspection_tests();
     protection_tests();
     preemption_test();
     println!("[baseline] ALL PASSED");

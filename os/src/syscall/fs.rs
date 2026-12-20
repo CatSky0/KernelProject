@@ -3,6 +3,12 @@ use crate::fs::{OpenFlags, open_file};
 use crate::mm::user_access;
 use crate::task::{current_task, current_user_token};
 
+pub fn sys_file_size(path: *const u8) -> isize {
+    user_access::path(current_user_token(), path)
+        .and_then(|name| crate::fs::ROOT_INODE.find(name.as_str()))
+        .map_or(-1, |file| file.byte_size() as isize)
+}
+
 pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
     let token = current_user_token();
     let task = current_task().unwrap();

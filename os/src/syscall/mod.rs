@@ -38,11 +38,15 @@ const SYSCALL_BENCHMARK: usize = 1005;
 mod fs;
 mod process;
 
+use crate::inspect_abi as abi;
 use fs::*;
 use process::*;
 /// handle syscall exception with `syscall_id` and other arguments
 pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
     match syscall_id {
+        abi::INSPECT => crate::task::monitor::inspect(args[0], args[1], args[2]),
+        abi::TIME_US => crate::task::monitor::micros(crate::timer::get_time()) as isize,
+        abi::FILE_SIZE => sys_file_size(args[0] as *const u8),
         #[cfg(feature = "benchmark")]
         SYSCALL_BENCHMARK => {
             crate::benchmark::control(&crate::task::current_task().unwrap(), args[0], args[1])

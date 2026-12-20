@@ -100,6 +100,11 @@ impl OpenFlags {
 ///Open file with flags
 pub fn open_file(name: &str, flags: OpenFlags) -> Option<Arc<OSInode>> {
     let (readable, writable) = flags.read_write();
+    // Truncation changes the file. Reject it before lookup or creation when
+    // the caller requested a read-only descriptor (RDONLY has no set bits).
+    if flags.contains(OpenFlags::TRUNC) && !writable {
+        return None;
+    }
     if flags.contains(OpenFlags::CREATE) {
         if let Some(inode) = ROOT_INODE.find(name) {
             // clear size

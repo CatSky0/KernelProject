@@ -1,4 +1,18 @@
+use crate::inspect_abi as abi;
 use core::arch::asm;
+
+pub fn inspect(op: usize, buf: &mut [u8]) -> isize {
+    syscall(abi::INSPECT, [op, buf.as_mut_ptr() as usize, buf.len()])
+}
+
+pub fn clock_us() -> usize {
+    syscall(abi::TIME_US, [0; 3]) as usize
+}
+
+/// Path must be NUL terminated, as for open().
+pub fn file_size(path: &str) -> isize {
+    syscall(abi::FILE_SIZE, [path.as_ptr() as usize, 0, 0])
+}
 
 const SYSCALL_OPEN: usize = 56;
 const SYSCALL_CLOSE: usize = 57;
