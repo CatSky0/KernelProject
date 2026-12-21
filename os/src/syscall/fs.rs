@@ -10,6 +10,10 @@ pub fn sys_file_size(path: *const u8) -> isize {
 }
 
 pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
+    sys_write_mode(fd, buf, len, false)
+}
+
+pub fn sys_write_mode(fd: usize, buf: *const u8, len: usize, nonblocking: bool) -> isize {
     let token = current_user_token();
     let task = current_task().unwrap();
     let inner = task.inner_exclusive_access();
@@ -26,13 +30,17 @@ pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
         let Some(buffer) = user_access::buffer(token, buf, len, false) else {
             return -1;
         };
-        file.write(buffer) as isize
+        if nonblocking { file.try_write(buffer) } else { file.write(buffer) }
     } else {
         -1
     }
 }
 
 pub fn sys_read(fd: usize, buf: *const u8, len: usize) -> isize {
+    sys_read_mode(fd, buf, len, false)
+}
+
+pub fn sys_read_mode(fd: usize, buf: *const u8, len: usize, nonblocking: bool) -> isize {
     let token = current_user_token();
     let task = current_task().unwrap();
     let inner = task.inner_exclusive_access();
@@ -49,7 +57,7 @@ pub fn sys_read(fd: usize, buf: *const u8, len: usize) -> isize {
         let Some(buffer) = user_access::buffer(token, buf, len, true) else {
             return -1;
         };
-        file.read(buffer) as isize
+        if nonblocking { file.try_read(buffer) } else { file.read(buffer) }
     } else {
         -1
     }
@@ -67,16 +75,13 @@ pub fn sys_open(path: *const u8, flags: u32) -> isize {
     if flags.contains(OpenFlags::WRONLY | OpenFlags::RDWR) {
         return -1;
     }
-    if task
-        .inner_exclusive_access()
-        .fd_table
-        .iter()
-        .filter(|fd| fd.is_some())
-        .count()
-        >= 128
-    {
+    let mut inner = task.inner_exclusive_access();
+    let used = inner.fd_table.iter().flatten().count();
+    let growth = usize::from(used == inner.fd_table.len());
+    if used >= 128 || inner.fd_table.try_reserve(growth).is_err() {
         return -1;
     }
+    drop(inner);
     if let Some(inode) = open_file(path.as_str(), flags) {
         let mut inner = task.inner_exclusive_access();
         let fd = inner.alloc_fd();
@@ -96,6 +101,33 @@ pub fn sys_close(fd: usize) -> isize {
     if inner.fd_table[fd].is_none() {
         return -1;
     }
-    inner.fd_table[fd].take();
+    let file = inner.fd_table[fd].take();
+    drop(inner);
+    drop(file);
+    0
+}
+
+pub fn sys_pipe(address: *const u8) -> isize {
+    let Some(mut output) = user_access::buffer(current_user_token(), address, 16, true) else {
+        return -1;
+    };
+    let task = current_task().unwrap();
+    let mut inner = task.inner_exclusive_access();
+    let used = inner.fd_table.iter().flatten().count();
+    let growth = 2usize.saturating_sub(inner.fd_table.len() - used);
+    if used > 126 || inner.fd_table.try_reserve(growth).is_err() {
+        return -1;
+    }
+    drop(inner);
+    let Some((read, write)) = crate::fs::pipe::open() else { return -1; };
+    let mut inner = task.inner_exclusive_access();
+    let rfd = inner.alloc_fd();
+    inner.fd_table[rfd] = Some(read);
+    let wfd = inner.alloc_fd();
+    inner.fd_table[wfd] = Some(write);
+    let bytes = rfd.to_le_bytes().into_iter().chain(wfd.to_le_bytes());
+    for (destination, value) in output.buffers.iter_mut().flat_map(|page| page.iter_mut()).zip(bytes) {
+        *destination = value;
+    }
     0
 }

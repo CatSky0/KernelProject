@@ -10,7 +10,7 @@ use crate::{
     sync::UPSafeCell,
     timer,
 };
-use alloc::vec;
+use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
 #[derive(Default)]
@@ -154,6 +154,7 @@ pub(crate) fn inspect(op: usize, dst: usize, size: usize) -> isize {
         abi::SCHED => scheduler(&mut out),
         abi::FREE => memory(&mut out),
         abi::FILES => files(&mut out),
+        abi::RESOURCES => resources(&mut out),
         _ => return -1,
     };
     if result.is_err() {
@@ -161,6 +162,20 @@ pub(crate) fn inspect(op: usize, dst: usize, size: usize) -> isize {
     } else {
         out.bytes as isize
     }
+}
+
+fn resources(out: &mut Output) -> fmt::Result {
+    let (total, used, free, peak) = crate::mm::frame_counts();
+    let (heap_user, heap_actual) = crate::mm::heap_usage();
+    let (pipes, blocks, wakes, limit) = crate::fs::pipe::counts();
+    #[cfg(feature = "trace")]
+    let (trace_slots, event_bytes) = crate::trace::capacity();
+    #[cfg(not(feature = "trace"))]
+    let (trace_slots, event_bytes) = (0, 0);
+    writeln!(out,
+        "frames_total={} frames_used={} frames_free={} frames_peak={} heap_user={} heap_actual={} pids={} timed_waiters={} pipes={} pipe_blocks={} pipe_wakes={} pipe_limit={} trace_slots={} trace_event_bytes={}",
+        total, used, free, peak, heap_user, heap_actual, super::pid::live_count(), super::sleepers(),
+        pipes, blocks, wakes, limit, trace_slots, event_bytes)
 }
 
 fn info(out: &mut Output) -> fmt::Result {
@@ -208,7 +223,7 @@ fn memory(out: &mut Output) -> fmt::Result {
 }
 
 fn files(out: &mut Output) -> fmt::Result {
-    let mut entries = crate::fs::ROOT_INODE.ls();
+    let mut entries = crate::fs::ROOT_INODE.try_ls().ok_or(fmt::Error)?;
     entries.sort_unstable();
     for name in entries {
         writeln!(out, "{}", name.escape_debug())?;
@@ -219,11 +234,11 @@ fn files(out: &mut Output) -> fmt::Result {
 fn processes(out: &mut Output) -> fmt::Result {
     let now = timer::get_time();
     let policy = SCHEDULER.exclusive_access();
-    #[cfg(feature = "mlfq")]
-    let levels: alloc::vec::Vec<_> = policy.ready_tasks().map(|(q, t)| (t.getpid(), q)).collect();
     #[cfg(not(feature = "mlfq"))]
     drop(policy);
-    let mut pending = vec![INITPROC.clone()];
+    let mut pending = Vec::new();
+    pending.try_reserve_exact(super::pid::live_count()).map_err(|_| fmt::Error)?;
+    pending.push(INITPROC.clone());
     writeln!(
         out,
         " PID PPID STATE     LVL    DISPATCH    CPU(ms)  PROGRAM"
@@ -245,9 +260,10 @@ fn processes(out: &mut Output) -> fmt::Result {
         #[cfg(feature = "mlfq")]
         let level = match t.task_status {
             TaskStatus::Running => Some(policy.active_level()),
-            TaskStatus::Ready => levels.iter().find(|(p, _)| *p == pid).map(|(_, q)| *q),
+            TaskStatus::Ready => policy.ready_tasks().find_map(|(q, task)| (task.getpid() == pid).then_some(q)),
             TaskStatus::Blocked => t.child_wait.as_ref().map(|w| w.slice.level)
-                .or_else(|| t.timer_wait.as_ref().map(|w| w.slice.level)),
+                .or_else(|| t.timer_wait.as_ref().map(|w| w.slice.level))
+                .or_else(|| t.pipe_wait.as_ref().map(|w| w.slice.level)),
             TaskStatus::Zombie => None,
         }
         .map_or("-", |q| ["Q0", "Q1", "Q2"][q]);
@@ -270,7 +286,9 @@ fn processes(out: &mut Output) -> fmt::Result {
             us / 1000,
             (us % 1000) / 10,
             t.name.escape_debug(),
-            if t.timer_wait.is_some() { " [timer]" } else if t.child_wait.is_some() { " [child]" } else { "" }
+            if t.timer_wait.is_some() { " [timer]" } else if t.child_wait.is_some() { " [child]" }
+            else if let Some(p) = &t.pipe_wait { if p.write { " [pipe-write]" } else { " [pipe-read]" } }
+            else { "" }
         )?;
         pending.extend(t.children.iter().rev().cloned());
     }
@@ -324,6 +342,8 @@ fn scheduler(out: &mut Output) -> fmt::Result {
         counts.dispatch, counts.preempt, counts.voluntary, counts.poll
     )?;
     writeln!(out, "child_wait={}  wakeup={}", counts.block, counts.wake)?;
+    let (pipes, blocks, wakes, _) = crate::fs::pipe::counts();
+    writeln!(out, "pipes={}  pipe_block={}  pipe_wake={}", pipes, blocks, wakes)?;
     writeln!(out, "timer_mode={}  timed_waiters={}  sleep_block={}  timer_wake={}  sleep_poll_yield={}",
         timer_mode(), super::sleepers(), counts.sleep_block, counts.sleep_wake, counts.sleep_poll_yield)?;
     #[cfg(feature = "mlfq-runtime")]

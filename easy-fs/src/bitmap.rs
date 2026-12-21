@@ -27,8 +27,9 @@ impl Bitmap {
         }
     }
     /// Allocate a new block from a block device
-    pub fn alloc(&self, block_device: &Arc<dyn BlockDevice>) -> Option<usize> {
-        for block_id in 0..self.blocks {
+    pub fn alloc(&self, block_device: &Arc<dyn BlockDevice>, limit: usize) -> Option<usize> {
+        let limit = limit.min(self.maximum());
+        for block_id in 0..limit.div_ceil(BLOCK_BITS) {
             let pos = get_block_cache(
                 block_id + self.start_block_id as usize,
                 Arc::clone(block_device),
@@ -41,9 +42,12 @@ impl Bitmap {
                     .find(|(_, bits64)| **bits64 != u64::MAX)
                     .map(|(bits64_pos, bits64)| (bits64_pos, bits64.trailing_ones() as usize))
                 {
-                    // modify cache
+                    let bit = block_id * BLOCK_BITS + bits64_pos * 64 + inner_pos;
+                    if bit >= limit {
+                        return None;
+                    }
                     bitmap_block[bits64_pos] |= 1u64 << inner_pos;
-                    Some(block_id * BLOCK_BITS + bits64_pos * 64 + inner_pos as usize)
+                    Some(bit)
                 } else {
                     None
                 }

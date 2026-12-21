@@ -90,6 +90,8 @@ pub struct DiskInode {
 }
 
 impl DiskInode {
+    pub(crate) const MAX_SIZE: usize = INDIRECT2_BOUND * BLOCK_SZ;
+
     /// Initialize a disk inode, as well as all direct inodes under it
     /// indirect1 and indirect2 block are allocated only when they are needed
     pub fn initialize(&mut self, type_: DiskInodeType) {
@@ -238,8 +240,9 @@ impl DiskInode {
 
     /// Clear size to zero and return blocks that should be deallocated.
     /// We will clear the block contents to zero later.
-    pub fn clear_size(&mut self, block_device: &Arc<dyn BlockDevice>) -> Vec<u32> {
-        let mut v: Vec<u32> = Vec::new();
+    pub fn clear_size(&mut self, block_device: &Arc<dyn BlockDevice>) -> Option<Vec<u32>> {
+        let mut v = Vec::new();
+        v.try_reserve_exact(Self::total_blocks(self.size) as usize).ok()?;
         let mut data_blocks = self.data_blocks() as usize;
         self.size = 0;
         let mut current_blocks = 0usize;
@@ -255,7 +258,7 @@ impl DiskInode {
             data_blocks -= INODE_DIRECT_COUNT;
             current_blocks = 0;
         } else {
-            return v;
+            return Some(v);
         }
         // indirect1
         get_block_cache(self.indirect1 as usize, Arc::clone(block_device))
@@ -273,7 +276,7 @@ impl DiskInode {
             v.push(self.indirect2);
             data_blocks -= INODE_INDIRECT1_COUNT;
         } else {
-            return v;
+            return Some(v);
         }
         // indirect2
         assert!(data_blocks <= INODE_INDIRECT2_COUNT);
@@ -307,7 +310,7 @@ impl DiskInode {
                 }
             });
         self.indirect2 = 0;
-        v
+        Some(v)
     }
     /// Read data from current disk inode
     pub fn read_at(

@@ -73,6 +73,10 @@ RC2 由 OpenAI Codex 根据团队提供的 ChatGPT 审查文字独立复现并�
 
 基于团队正式提交 `eebf369ead77ed0ddfeccc83e886244c170c99d9`。团队提出四策略兼容、三类定时事件、空闲恢复和开环释放实验。OpenAI Codex 辅助编写休眠 ABI、定时等待、定时器协调、Shell 观测、KTRACE 兼容解析、功能测试和周期工作负载，并在 WSL2/QEMU 环境运行对照、复算和制图。既有 rCore 教学代码、团队调度及网关实现的来源和许可继续沿用。
 
+## v0.15.0 管道与资源回收
+
+从团队已验收的 v0.14.0 完整源码包开发。匿名管道、字节环缓冲区和阻塞唤醒都是经典机制。团队工作包括把这些机制与既有单核调度器和描述符生命周期集成、提早释放用户页表、紧凑存储追踪记录、构造网关协作负载及实验验证。OpenAI Codex 协助实现、编写测试与文档，并在 WSL2/QEMU 执行回归和实验。保留 rCore、其他上游组件与原团队的版权和许可记录。
+
 ## 外部依赖
 
 `virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[virtio-drivers 的许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)

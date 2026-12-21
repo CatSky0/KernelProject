@@ -37,6 +37,8 @@ const SYSCALL_BENCHMARK: usize = 1005;
 
 mod fs;
 mod process;
+#[cfg(feature = "release-pressure-test")]
+mod release_pressure;
 
 use crate::inspect_abi as abi;
 use fs::*;
@@ -44,6 +46,8 @@ use process::*;
 /// handle syscall exception with `syscall_id` and other arguments
 pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
     match syscall_id {
+        #[cfg(feature = "release-pressure-test")]
+        1100 => release_pressure::control(args[0], args[1]),
         abi::INSPECT => crate::task::monitor::inspect(args[0], args[1], args[2]),
         abi::TIME_US => crate::task::monitor::micros(crate::timer::get_time()) as isize,
         abi::SLEEP => match (args[0], args[1], args[2]) {
@@ -66,6 +70,9 @@ pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
             _ => -1,
         },
         abi::FILE_SIZE => sys_file_size(args[0] as *const u8),
+        abi::PIPE => sys_pipe(args[0] as *const u8),
+        abi::PIPE_TRY_READ => sys_read_mode(args[0], args[1] as *const u8, args[2], true),
+        abi::PIPE_TRY_WRITE => sys_write_mode(args[0], args[1] as *const u8, args[2], true),
         #[cfg(feature = "benchmark")]
         SYSCALL_BENCHMARK => {
             crate::benchmark::control(&crate::task::current_task().unwrap(), args[0], args[1])

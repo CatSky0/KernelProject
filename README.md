@@ -1,4 +1,19 @@
-# KernelProject v0.14.0 · 阻塞休眠和定时唤醒
+# KernelProject v0.15.1 · 资源耗尽与 ELF 装载修复
+
+v0.15.1 修复进程创建和装载时的内存申请失败、easy-fs 空间耗尽和 ELF 段装载偏移。启动方式与 QEMU 验收步骤见 [v0.15.1 验收记录](docs/v0151-verification.md)。
+
+## v0.15.0 · 阻塞 IPC 与资源回收
+
+本版在 v0.14.0 上加入内核匿名管道、IPC 阻塞与唤醒、进程退出时回收用户页表，以及紧凑的追踪事件存储。用两个协作式模拟网关负载评估轮询和阻塞 IPC。接口、指标及限制见 [管道](docs/ipc.md)、[资源管理](docs/resource-management.md)、[实验](docs/gateway-ipc-evaluation.md) 和 [本版验收](docs/v015-verification.md)。
+
+在配置好 RustOS 的 Windows 上双击 `start-demo.cmd`，或在 WSL/Linux 源码根目录运行 `bash run-demo.sh`。启动后可试 `ipc_demo`、`pipe_tests`、`resources` 和 `sched`。
+
+```bash
+bash os/scripts/test-v015.sh "$(mktemp -d)" quick
+bash os/scripts/test-v015.sh "$(mktemp -d)" full
+```
+
+后面的版本说明用于保留历史复现入口。
 
 v0.14.0 为四种调度策略统一提供阻塞 sleep，定时唤醒可以和周期时钟、可选的预算到期抢占共存。在 [休眠设计](docs/sleep.md) 和 [验收报告](docs/v014-verification.md) 中可查看 API、工作负载和性能数据。
 

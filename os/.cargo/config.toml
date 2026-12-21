@@ -4,3 +4,7 @@ target = "riscv64gc-unknown-none-elf"
 [target.riscv64gc-unknown-none-elf]
 rustflags = ["-Clink-arg=-Tsrc/linker-qemu.ld", "-Cforce-frame-pointers=yes"]
 
+
+[env]
+# Arc::try_new uses allocator_ext on the pinned Rust toolchain.
+RUSTC_BOOTSTRAP = "os"

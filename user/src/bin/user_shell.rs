@@ -222,6 +222,7 @@ pub fn main() -> i32 {
             "ps" => show(abi::PS),
             "sched" => show(abi::SCHED),
             "free" => show(abi::FREE),
+            "resources" => show(abi::RESOURCES),
             "info" => show(abi::INFO),
             "uptime" => {
                 let ms = clock_us() / 1000;

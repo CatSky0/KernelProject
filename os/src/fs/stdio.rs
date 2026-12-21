@@ -16,7 +16,7 @@ impl File for Stdin {
     fn writable(&self) -> bool {
         false
     }
-    fn read(&self, mut user_buf: UserBuffer) -> usize {
+    fn read(&self, mut user_buf: UserBuffer) -> isize {
         if user_buf.len() == 0 {
             return 0;
         }
@@ -37,7 +37,7 @@ impl File for Stdin {
         }
         1
     }
-    fn write(&self, _user_buf: UserBuffer) -> usize {
+    fn write(&self, _user_buf: UserBuffer) -> isize {
         panic!("Cannot write to stdin!");
     }
 }
@@ -49,15 +49,15 @@ impl File for Stdout {
     fn writable(&self) -> bool {
         true
     }
-    fn read(&self, _user_buf: UserBuffer) -> usize {
+    fn read(&self, _user_buf: UserBuffer) -> isize {
         panic!("Cannot read from stdout!");
     }
-    fn write(&self, user_buf: UserBuffer) -> usize {
+    fn write(&self, user_buf: UserBuffer) -> isize {
         for buffer in user_buf.buffers.iter() {
             for byte in buffer.iter() {
                 crate::sbi::console_putchar(*byte as usize);
             }
         }
-        user_buf.len()
+        user_buf.len() as isize
     }
 }

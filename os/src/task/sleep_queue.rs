@@ -10,6 +10,11 @@ impl<T> SleepQueue<T> {
         Self { entries: VecDeque::new() }
     }
 
+    #[cfg(target_os = "none")]
+    pub(super) fn reserve_tasks(&mut self, count: usize) -> Option<()> {
+        self.entries.try_reserve(count.saturating_sub(self.entries.len())).ok()
+    }
+
     pub(super) fn push(&mut self, at: usize, item: T) {
         let index = self.entries.partition_point(|(deadline, _)| *deadline <= at);
         self.entries.insert(index, (at, item));

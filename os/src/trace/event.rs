@@ -1,4 +1,5 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub(crate) enum Kind {
     Create,
     Ready,
@@ -10,6 +11,13 @@ pub(crate) enum Kind {
     Sleep,
     SleepWake,
     SleepReturn,
+    PipeCreate,
+    PipeReadBlock,
+    PipeWriteBlock,
+    PipeWake,
+    PipeClose,
+    PipeIo,
+    PipeFree,
     #[cfg(feature = "mlfq-aging")]
     WaitWake,
     Mark,
@@ -34,6 +42,13 @@ impl Kind {
             Self::Sleep => "SLEEP",
             Self::SleepWake => "SLEEP_WAKE",
             Self::SleepReturn => "SLEEP_RETURN",
+            Self::PipeCreate => "PIPE_CREATE",
+            Self::PipeReadBlock => "PIPE_READ_BLOCK",
+            Self::PipeWriteBlock => "PIPE_WRITE_BLOCK",
+            Self::PipeWake => "PIPE_WAKE",
+            Self::PipeClose => "PIPE_CLOSE",
+            Self::PipeIo => "PIPE_IO",
+            Self::PipeFree => "PIPE_FREE",
             #[cfg(feature = "mlfq-aging")]
             Self::WaitWake => "WAIT_WAKE",
             Self::Mark => "MARK",
@@ -100,6 +115,7 @@ pub(super) struct Event {
 }
 
 impl Event {
+    #[cfg(feature = "trace-wide")]
     pub(super) const EMPTY: Self = Self {
         seq: 0,
         time: 0,

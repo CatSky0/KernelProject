@@ -20,9 +20,11 @@ pub use syscall::scheduler_test_snapshot;
 #[doc(hidden)]
 pub use syscall::trace_control;
 pub mod gateway;
+pub mod ipc_gateway;
 #[path = "../../os/src/inspect_abi.rs"]
 pub mod inspect_abi;
 pub use syscall::{clock_us, file_size, inspect};
+pub use syscall::{pipe, pipe_try_read, pipe_try_write};
 
 /// A bounded, single-syscall snapshot, allocated off the small user stack.
 pub fn snapshot(op: usize) -> Result<alloc::string::String, isize> {

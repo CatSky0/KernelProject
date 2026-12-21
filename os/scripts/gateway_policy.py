@@ -16,7 +16,7 @@ query = load_neighbor("analyze-query-return")
 trace = gateway.trace
 require = analysis.require
 write_csv = analysis.write_csv
-VERSION = "0.14.0"
+VERSION = "0.15.1"
 SCENES = {"normal": (6, 6, 6, 6), "burst": (12, 4, 4, 4)}
 WORK = dict(background=6, records=384, passes=8192, checkpoint=16,
             query_count=24, query_size=16, batch_count=4, batch_size=192, batch_passes=256,
@@ -69,7 +69,7 @@ def commands(policy, observe, timer_mode=None):
 
 
 def validate_plan(plan):
-    require(plan["version"] in ("0.12.0", "0.12.1", "0.13.0", VERSION) and plan["workload"] == WORK,
+    require(plan["version"] in ("0.12.0", "0.12.1", "0.13.0", "0.14.0", "0.15.0", VERSION) and plan["workload"] == WORK,
             "wrong version/workload")
     for values, options in ((plan["policies"], POLICIES), (plan["scenes"], SCENES)):
         require(values and len(set(values)) == len(values) and set(values) <= set(options),
@@ -79,7 +79,7 @@ def validate_plan(plan):
     require(plan["observe"] == (plan["phase"] != "control"), "wrong observation mode")
     timer_modes = plan.get("timer_modes")
     if timer_modes is not None:
-        require(plan["version"] in ("0.13.0", VERSION) and plan["observe"]
+        require(plan["version"] in ("0.13.0", "0.14.0", "0.15.0", VERSION) and plan["observe"]
                 and set(plan["policies"]) <= set(RUNTIME)
                 and timer_modes == list(TIMER_MODES), "invalid timer comparison")
     require(plan["phase"] != "quick" or plan["repeats"] == 1, "pilot must run once")

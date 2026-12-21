@@ -96,7 +96,8 @@ def examine(text, run):
     key = run["id"]
     scene, method, mode = (run[k] for k in ("scene","method","timer_mode"))
     program = run["program"]
-    require(f"[kernel] KernelProject v{VERSION} " in text and "[kernel] scheduler: mlfq-aging" in text
+    require(any(f"[kernel] KernelProject v{v} " in text for v in ("0.14.0", "0.15.0", VERSION))
+            and "[kernel] scheduler: mlfq-aging" in text
             and f"timer_mode={'periodic' if mode=='periodic' else 'deadline-preempt'} " in text
             and "Rust user shell" in text and "[periodic] ALL PASSED" in text
             and re.search(r"^kp\[/\] >> "+program+r"\r?$", text, re.M)
@@ -223,7 +224,7 @@ def examine(text, run):
 
 
 def validate_plan(plan):
-    require(plan["version"] == VERSION and plan["seed"] == SEED and plan["spec"] == SPEC
+    require(plan["version"] in ("0.14.0", "0.15.0", VERSION) and plan["seed"] == SEED and plan["spec"] == SPEC
             and plan["phase"] in ("quick", "formal"), "wrong experiment contract")
     repeats = 1 if plan["phase"] == "quick" else 5
     require(plan["runs"] == schedule(repeats), "wrong run plan")

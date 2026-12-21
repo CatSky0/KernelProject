@@ -2,7 +2,6 @@
 
 use super::{FrameTracker, PhysAddr, PhysPageNum, StepByOne, VirtAddr, VirtPageNum, frame_alloc};
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 use bitflags::*;
 
@@ -66,17 +65,29 @@ impl PageTableEntry {
 ///Record root ppn and has the same lifetime as 1 and 2 level `PageTableEntry`
 pub struct PageTable {
     root_ppn: PhysPageNum,
-    frames: Vec<FrameTracker>,
+    frames: Vec<(FrameTracker, Option<(PhysPageNum, usize)>)>,
 }
 
-/// Assume that it won't oom when creating/mapping.
 impl PageTable {
-    /// Create an empty `PageTable`
-    pub fn new() -> Self {
-        let frame = frame_alloc().unwrap();
-        PageTable {
-            root_ppn: frame.ppn,
-            frames: vec![frame],
+    pub(super) fn try_new() -> Option<Self> {
+        let mut frames = Vec::new();
+        frames.try_reserve(1).ok()?;
+        let frame = frame_alloc()?;
+        let root_ppn = frame.ppn;
+        frames.push((frame, None));
+        Some(Self { root_ppn, frames })
+    }
+
+    pub(super) fn checkpoint(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub(super) fn rollback_paths(&mut self, checkpoint: usize) {
+        while self.frames.len() > checkpoint {
+            let (frame, parent) = self.frames.pop().unwrap();
+            let (ppn, index) = parent.expect("root is outside a mapping transaction");
+            ppn.get_pte_array()[index] = PageTableEntry::empty();
+            drop(frame);
         }
     }
     /// Temporarily used to get arguments from user space.
@@ -98,9 +109,10 @@ impl PageTable {
                 break;
             }
             if !pte.is_valid() {
-                let frame = frame_alloc().unwrap();
+                self.frames.try_reserve(1).ok()?;
+                let frame = frame_alloc()?;
                 *pte = PageTableEntry::new(frame.ppn, PTEFlags::V);
-                self.frames.push(frame);
+                self.frames.push((frame, Some((ppn, *idx))));
             }
             ppn = pte.ppn();
         }
@@ -126,10 +138,11 @@ impl PageTable {
     }
     #[allow(unused)]
     /// Create a mapping form `vpn` to `ppn`
-    pub fn map(&mut self, vpn: VirtPageNum, ppn: PhysPageNum, flags: PTEFlags) {
-        let pte = self.find_pte_create(vpn).unwrap();
+    pub(super) fn try_map(&mut self, vpn: VirtPageNum, ppn: PhysPageNum, flags: PTEFlags) -> Option<()> {
+        let pte = self.find_pte_create(vpn)?;
         assert!(!pte.is_valid(), "vpn {:?} is mapped before mapping", vpn);
         *pte = PageTableEntry::new(ppn, flags | PTEFlags::V);
+        Some(())
     }
     #[allow(unused)]
     /// Delete a mapping form `vpn`

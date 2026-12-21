@@ -98,6 +98,14 @@ pub(crate) struct Mlfq<T> {
 }
 
 impl<T> Mlfq<T> {
+    #[cfg(target_os = "none")]
+    pub(crate) fn reserve_tasks(&mut self, count: usize) -> Option<()> {
+        for queue in &mut self.ready {
+            queue.try_reserve(count.saturating_sub(queue.len())).ok()?;
+        }
+        Some(())
+    }
+
     #[cfg(not(test))]
     pub(crate) fn ready_tasks(&self) -> impl Iterator<Item = (usize, &T)> {
         self.ready

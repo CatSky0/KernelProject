@@ -19,6 +19,7 @@
 //! We then call [`task::run_tasks()`] and for the first time go to
 //! userspace.
 
+#![feature(allocator_ext)]
 #![deny(missing_docs)]
 #![deny(warnings)]
 #![allow(unused_imports)]

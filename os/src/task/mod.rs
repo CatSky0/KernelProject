@@ -25,7 +25,7 @@ mod switch;
 #[allow(rustdoc::private_intra_doc_links)]
 mod task;
 
-use crate::fs::{OpenFlags, open_file};
+use crate::fs::ROOT_INODE;
 use crate::sbi::shutdown;
 use crate::scheduler::ReadyReason;
 use alloc::sync::Arc;
@@ -120,6 +120,39 @@ struct TimerWait {
     slice: manager::BlockedSlice,
 }
 
+struct PipeWait {
+    id: usize,
+    write: bool,
+    slice: manager::BlockedSlice,
+}
+
+pub(crate) fn block_current_on_pipe(id: usize, write: bool) {
+    let task = take_current_task().unwrap();
+    let slice = manager::on_pipe_block(&task, id, write);
+    let mut inner = task.inner_exclusive_access();
+    assert!(inner.child_wait.is_none() && inner.timer_wait.is_none() && inner.pipe_wait.is_none());
+    inner.pipe_wait = Some(PipeWait { id, write, slice });
+    inner.task_status = TaskStatus::Blocked;
+    inner.usage.stop();
+    let cx = &mut inner.task_cx as *mut TaskContext;
+    drop(inner);
+    drop(task);
+    schedule(cx);
+}
+
+pub(crate) fn wake_pipe_waiter(task: Arc<TaskControlBlock>, id: usize, write: bool) -> bool {
+    let mut inner = task.inner_exclusive_access();
+    if !inner.pipe_wait.as_ref().is_some_and(|p| p.id == id && p.write == write) {
+        return false;
+    }
+    let wait = inner.pipe_wait.take().unwrap();
+    assert!(inner.task_status == TaskStatus::Blocked);
+    inner.task_status = TaskStatus::Ready;
+    drop(inner);
+    manager::on_pipe_wake(task, wait.slice, id);
+    true
+}
+
 static SLEEPERS: UPSafeCell<sleep_queue::SleepQueue<Arc<TaskControlBlock>>> =
     unsafe { UPSafeCell::new(sleep_queue::SleepQueue::new()) };
 
@@ -135,7 +168,7 @@ pub(crate) fn sleep_current(at: usize) {
     let task = take_current_task().unwrap();
     let slice = manager::on_sleep(&task, at);
     let mut inner = task.inner_exclusive_access();
-    assert!(inner.child_wait.is_none() && inner.timer_wait.is_none());
+    assert!(inner.child_wait.is_none() && inner.timer_wait.is_none() && inner.pipe_wait.is_none());
     inner.timer_wait = Some(TimerWait { at, slice });
     inner.task_status = TaskStatus::Blocked;
     inner.usage.stop();
@@ -178,7 +211,7 @@ pub(crate) fn block_current_on_child(target: isize) {
     let task = take_current_task().unwrap();
     let slice = manager::on_block(&task, target);
     let mut inner = task.inner_exclusive_access();
-    debug_assert!(inner.child_wait.is_none() && inner.timer_wait.is_none());
+    debug_assert!(inner.child_wait.is_none() && inner.timer_wait.is_none() && inner.pipe_wait.is_none());
     inner.child_wait = Some(ChildWait { target, slice });
     inner.task_status = TaskStatus::Blocked;
     inner.usage.stop();
@@ -271,10 +304,12 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     // ++++++ release parent PCB
 
     inner.children.clear();
-    inner.fd_table.clear();
+    let files = core::mem::take(&mut inner.fd_table);
     // deallocate user space
-    inner.memory_set.recycle_data_pages();
+    let address_space = inner.take_address_space();
     drop(inner);
+    drop(files);
+    drop(address_space);
     if let Some(parent) = parent.and_then(|parent| parent.upgrade()) {
         wake_child_waiter(parent, &task, true);
     }
@@ -292,12 +327,21 @@ pub fn exit_current_and_run_next(exit_code: i32) {
 lazy_static! {
     ///Globle process that init user shell
     pub static ref INITPROC: Arc<TaskControlBlock> = Arc::new({
-        let inode = open_file("initproc", OpenFlags::RDONLY).unwrap();
-        let v = inode.read_all();
-        TaskControlBlock::new(v.as_slice())
+        let inode = ROOT_INODE.find("initproc").expect("missing initproc");
+        TaskControlBlock::new(&inode)
     });
 }
+fn reserve_task_slots(count: usize) -> Option<()> {
+    // Wakeups, preemption and child adoption must work even with a full heap.
+    manager::SCHEDULER.exclusive_access().reserve_tasks(count)?;
+    SLEEPERS.exclusive_access().reserve_tasks(count)?;
+    let mut init = INITPROC.inner_exclusive_access();
+    let additional = count.saturating_sub(init.children.len());
+    init.children.try_reserve(additional).ok()
+}
+
 ///Add init process to the manager
 pub fn add_initproc() {
+    reserve_task_slots(1).expect("reserve initproc queue space");
     add_task(INITPROC.clone());
 }

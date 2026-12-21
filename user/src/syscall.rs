@@ -1,6 +1,18 @@
 use crate::inspect_abi as abi;
 use core::arch::asm;
 
+pub fn pipe(fds: &mut [usize; 2]) -> isize {
+    syscall(abi::PIPE, [fds.as_mut_ptr() as usize, 0, 0])
+}
+
+pub fn pipe_try_read(fd: usize, buffer: &mut [u8]) -> isize {
+    syscall(abi::PIPE_TRY_READ, [fd, buffer.as_mut_ptr() as usize, buffer.len()])
+}
+
+pub fn pipe_try_write(fd: usize, buffer: &[u8]) -> isize {
+    syscall(abi::PIPE_TRY_WRITE, [fd, buffer.as_ptr() as usize, buffer.len()])
+}
+
 pub fn inspect(op: usize, buf: &mut [u8]) -> isize {
     syscall(abi::INSPECT, [op, buf.as_mut_ptr() as usize, buf.len()])
 }

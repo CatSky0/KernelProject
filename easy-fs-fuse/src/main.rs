@@ -53,6 +53,7 @@ fn easy_fs_pack() -> std::io::Result<()> {
                 .default_value("initproc"),
         )
         .arg(Arg::with_name("output").long("output").takes_value(true))
+        .arg(Arg::with_name("blocks").long("blocks").takes_value(true).default_value("32768"))
         .get_matches();
     let src_path = matches.value_of("source").unwrap();
     let target_path = matches.value_of("target").unwrap();
@@ -60,6 +61,9 @@ fn easy_fs_pack() -> std::io::Result<()> {
     let default_output = format!("{}fs.img", target_path);
     let output = matches.value_of("output").unwrap_or(&default_output);
     println!("src_path = {}\ntarget_path = {}", src_path, target_path);
+    let blocks: u32 = matches.value_of("blocks").unwrap().parse()
+        .ok().filter(|&blocks| blocks > 1027)
+        .ok_or(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid easy-fs block count"))?;
     let block_file = Arc::new(BlockFile(Mutex::new({
         let f = OpenOptions::new()
             .read(true)
@@ -67,11 +71,11 @@ fn easy_fs_pack() -> std::io::Result<()> {
             .create(true)
             .truncate(true)
             .open(output)?;
-        f.set_len(16 * 2048 * 512).unwrap();
+        f.set_len(u64::from(blocks) * BLOCK_SZ as u64)?;
         f
     })));
     // 16MiB, at most 4095 files
-    let efs = EasyFileSystem::create(block_file, 16 * 2048, 1);
+    let efs = EasyFileSystem::create(block_file, blocks, 1);
     let root_inode = Arc::new(EasyFileSystem::root_inode(&efs));
     let mut apps: Vec<_> = read_dir(src_path)?
         .map(|entry| entry.map(|file| file.path()))
@@ -86,9 +90,11 @@ fn easy_fs_pack() -> std::io::Result<()> {
         let mut all_data: Vec<u8> = Vec::new();
         host_file.read_to_end(&mut all_data).unwrap();
         // create a file in easy-fs
-        let inode = root_inode.create(name).unwrap();
-        // write data to easy-fs
-        inode.write_at(0, all_data.as_slice());
+        let space_error = || std::io::Error::other(format!("easy-fs image is full while packing {name}"));
+        let inode = root_inode.create(name).ok_or_else(space_error)?;
+        if inode.write_at(0, &all_data) != all_data.len() {
+            return Err(space_error());
+        }
     }
     // list apps
     // for app in root_inode.ls() {

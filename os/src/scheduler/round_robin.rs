@@ -12,6 +12,11 @@ pub(crate) struct RoundRobin<T> {
 }
 
 impl<T> RoundRobin<T> {
+    #[cfg(target_os = "none")]
+    pub(crate) fn reserve_tasks(&mut self, count: usize) -> Option<()> {
+        self.ready.try_reserve(count.saturating_sub(self.ready.len())).ok()
+    }
+
     #[cfg(not(test))]
     pub(crate) fn ready_tasks(&self) -> impl Iterator<Item = (usize, &T)> {
         self.ready.iter().map(|task| (0, task))

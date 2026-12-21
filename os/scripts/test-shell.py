@@ -56,7 +56,7 @@ def test(command, args):
 
         try:
             banner = step(None, "Rust user shell", f"policy={args.sched} ", "help", "demo")
-            check("[kernel] KernelProject v0.14.0 " in banner, banner)
+            check("[kernel] KernelProject v0.15.1 " in banner, banner)
             step("help", "gateway burst", "write NAME.txt", "time APP")
             step("help sched", "ready PIDs", "input_poll")
             step("info", f"policy={args.sched} ", f"trace={str(args.trace).lower()}")

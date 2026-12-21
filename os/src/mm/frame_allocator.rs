@@ -56,6 +56,8 @@ impl StackFrameAllocator {
         self.start = l.0;
         self.current = l.0;
         self.end = r.0;
+        // Rollback and task exit must be able to recycle frames with a full heap.
+        self.recycled.reserve_exact(self.end - self.start);
         println!("last {} Physical Frames.", self.end - self.current);
     }
 }
@@ -86,9 +88,8 @@ impl FrameAllocator for StackFrameAllocator {
     fn dealloc(&mut self, ppn: PhysPageNum) {
         let ppn = ppn.0;
         // validity check
-        if ppn >= self.current || self.recycled.iter().any(|&v| v == ppn) {
-            panic!("Frame ppn={:#x} has not been allocated!", ppn);
-        }
+        assert!((self.start..self.current).contains(&ppn));
+        debug_assert!(!self.recycled.contains(&ppn), "frame {ppn:#x} freed twice");
         // recycle
         self.recycled.push(ppn);
     }

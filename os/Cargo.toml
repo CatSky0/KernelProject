@@ -1,17 +1,19 @@
 [package]
 name = "os"
-version = "0.14.0"
+version = "0.15.1"
 authors = ["Yifan Wu <shinbokuow@163.com>"]
 edition = "2024"
 
 [features]
 default = []
 trace = []
+trace-wide = ["trace"]
 gateway-stats = ["trace"]
 deadline-preempt = ["mlfq-runtime"]
 deadline-metrics = ["gateway-stats"]
 sleep-test-align = ["deadline-preempt", "deadline-metrics"]
 benchmark = []
+release-pressure-test = []
 mlfq = []
 mlfq-test = ["mlfq"]
 mlfq-accounting-test = ["mlfq"]
@@ -26,7 +28,6 @@ riscv = { version = "0.16", features = ["s-mode"] }
 lazy_static = { version = "1.4.0", features = ["spin_no_std"] }
 buddy_system_allocator = "0.6"
 bitflags = "1.2.1"
-xmas-elf = "0.7.0"
 virtio-drivers = { git = "https://github.com/rcore-os/virtio-drivers", rev = "4ee80e5" }
 easy-fs = { path = "../easy-fs" }
 log = "0.4"

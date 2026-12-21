@@ -3,10 +3,10 @@
 use super::{FrameTracker, frame_alloc};
 use super::{PTEFlags, PageTable, PageTableEntry};
 use super::{PhysAddr, PhysPageNum, VirtAddr, VirtPageNum};
-use super::{StepByOne, VPNRange};
+use super::VPNRange;
+use easy_fs::Inode;
 use crate::config::{MEMORY_END, MMIO, PAGE_SIZE, TRAMPOLINE, TRAP_CONTEXT, USER_STACK_SIZE};
 use crate::sync::UPSafeCell;
-use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::arch::asm;
@@ -43,11 +43,11 @@ pub struct MemorySet {
 
 impl MemorySet {
     ///Create an empty `MemorySet`
-    pub fn new_bare() -> Self {
-        Self {
-            page_table: PageTable::new(),
+    fn try_new_bare() -> Option<Self> {
+        Some(Self {
+            page_table: PageTable::try_new()?,
             areas: Vec::new(),
-        }
+        })
     }
     ///Get pagetable `root_ppn`
     pub fn token(&self) -> usize {
@@ -59,11 +59,8 @@ impl MemorySet {
         start_va: VirtAddr,
         end_va: VirtAddr,
         permission: MapPermission,
-    ) {
-        self.push(
-            MapArea::new(start_va, end_va, MapType::Framed, permission),
-            None,
-        );
+    ) -> Option<()> {
+        self.try_push(MapArea::new(start_va, end_va, MapType::Framed, permission))
     }
     ///Remove `MapArea` that starts with `start_vpn`
     pub fn remove_area_with_start_vpn(&mut self, start_vpn: VirtPageNum) {
@@ -77,26 +74,29 @@ impl MemorySet {
             self.areas.remove(idx);
         }
     }
-    fn push(&mut self, mut map_area: MapArea, data: Option<&[u8]>) {
-        map_area.map(&mut self.page_table);
-        if let Some(data) = data {
-            map_area.copy_data(&self.page_table, data);
-        }
-        self.areas.push(map_area);
+    fn try_push(&mut self, mut area: MapArea) -> Option<()> {
+        self.areas.try_reserve(1).ok()?;
+        area.try_map(&mut self.page_table)?;
+        self.areas.push(area);
+        Some(())
     }
-    /// Mention that trampoline is not collected by areas.
-    fn map_trampoline(&mut self) {
-        self.page_table.map(
+
+    fn push_kernel_area(&mut self, area: MapArea) {
+        self.try_push(area).expect("map boot kernel area");
+    }
+
+    /// The shared trampoline has no owned data frame.
+    fn map_trampoline(&mut self) -> Option<()> {
+        self.page_table.try_map(
             VirtAddr::from(TRAMPOLINE).into(),
             PhysAddr::from(linker_symbol_addr!(strampoline)).into(),
             PTEFlags::R | PTEFlags::X,
-        );
+        )
     }
     /// Without kernel stacks.
     pub fn new_kernel() -> Self {
-        let mut memory_set = Self::new_bare();
-        // map trampoline
-        memory_set.map_trampoline();
+        let mut memory_set = Self::try_new_bare().expect("allocate boot page table");
+        memory_set.map_trampoline().expect("map boot trampoline");
         // map kernel sections
         println!(
             ".text [{:#x}, {:#x})",
@@ -119,156 +119,115 @@ impl MemorySet {
             linker_symbol_addr!(ebss)
         );
         println!("mapping .text section");
-        memory_set.push(
+        memory_set.push_kernel_area(
             MapArea::new(
                 (linker_symbol_addr!(stext)).into(),
                 (linker_symbol_addr!(etext)).into(),
                 MapType::Identical,
                 MapPermission::R | MapPermission::X,
             ),
-            None,
         );
         println!("mapping .rodata section");
-        memory_set.push(
+        memory_set.push_kernel_area(
             MapArea::new(
                 (linker_symbol_addr!(srodata)).into(),
                 (linker_symbol_addr!(erodata)).into(),
                 MapType::Identical,
                 MapPermission::R,
             ),
-            None,
         );
         println!("mapping .data section");
-        memory_set.push(
+        memory_set.push_kernel_area(
             MapArea::new(
                 (linker_symbol_addr!(sdata)).into(),
                 (linker_symbol_addr!(edata)).into(),
                 MapType::Identical,
                 MapPermission::R | MapPermission::W,
             ),
-            None,
         );
         println!("mapping .bss section");
-        memory_set.push(
+        memory_set.push_kernel_area(
             MapArea::new(
                 (linker_symbol_addr!(sbss_with_stack)).into(),
                 (linker_symbol_addr!(ebss)).into(),
                 MapType::Identical,
                 MapPermission::R | MapPermission::W,
             ),
-            None,
         );
         println!("mapping physical memory");
-        memory_set.push(
+        memory_set.push_kernel_area(
             MapArea::new(
                 (linker_symbol_addr!(ekernel)).into(),
                 MEMORY_END.into(),
                 MapType::Identical,
                 MapPermission::R | MapPermission::W,
             ),
-            None,
         );
         println!("mapping memory-mapped registers");
         for pair in MMIO {
-            memory_set.push(
+            memory_set.push_kernel_area(
                 MapArea::new(
                     (*pair).0.into(),
                     ((*pair).0 + (*pair).1).into(),
                     MapType::Identical,
                     MapPermission::R | MapPermission::W,
                 ),
-                None,
             );
         }
         memory_set
     }
-    /// Include sections in elf and trampoline and TrapContext and user stack,
-    /// also returns user_sp and entry point.
-    pub fn from_elf(elf_data: &[u8]) -> (Self, usize, usize) {
-        let mut memory_set = Self::new_bare();
-        // map trampoline
-        memory_set.map_trampoline();
-        // map program headers of elf, with U flag
-        let elf = xmas_elf::ElfFile::new(elf_data).unwrap();
-        let elf_header = elf.header;
-        let magic = elf_header.pt1.magic;
-        assert_eq!(magic, [0x7f, 0x45, 0x4c, 0x46], "invalid elf!");
-        let ph_count = elf_header.pt2.ph_count();
-        let mut max_end_vpn = VirtPageNum(0);
-        for i in 0..ph_count {
-            let ph = elf.program_header(i).unwrap();
-            if ph.get_type().unwrap() == xmas_elf::program::Type::Load {
-                let start_va: VirtAddr = (ph.virtual_addr() as usize).into();
-                let end_va: VirtAddr = ((ph.virtual_addr() + ph.mem_size()) as usize).into();
-                let mut map_perm = MapPermission::U;
-                let ph_flags = ph.flags();
-                if ph_flags.is_read() {
-                    map_perm |= MapPermission::R;
+    /// Build a private address space. The caller publishes it only after success.
+    pub fn from_elf(inode: &Inode) -> Option<(Self, usize, usize)> {
+        let plan = super::elf::Plan::read(inode.byte_size(), |offset, buf| {
+            inode.read_at(offset, buf)
+        })?;
+        let mut space = Self::try_new_bare()?;
+        space.map_trampoline()?;
+        for segment in &plan.segments {
+            let mut permissions = MapPermission::U;
+            permissions.set(MapPermission::R, segment.flags & 4 != 0);
+            permissions.set(MapPermission::W, segment.flags & 2 != 0);
+            permissions.set(MapPermission::X, segment.flags & 1 != 0);
+            space.insert_framed_area(segment.address.into(), segment.end.into(), permissions)?;
+            let mut copied = 0;
+            while copied < segment.file_size {
+                let addr = VirtAddr::from(segment.address + copied);
+                let offset = addr.page_offset();
+                let count = (PAGE_SIZE - offset).min(segment.file_size - copied);
+                let frame = space.translate(addr.floor())?.ppn().get_bytes_array();
+                if inode.read_at(segment.file_offset + copied, &mut frame[offset..offset + count])
+                    != count
+                {
+                    return None;
                 }
-                if ph_flags.is_write() {
-                    map_perm |= MapPermission::W;
-                }
-                if ph_flags.is_execute() {
-                    map_perm |= MapPermission::X;
-                }
-                let map_area = MapArea::new(start_va, end_va, MapType::Framed, map_perm);
-                max_end_vpn = map_area.vpn_range.get_end();
-                memory_set.push(
-                    map_area,
-                    Some(&elf.input[ph.offset() as usize..(ph.offset() + ph.file_size()) as usize]),
-                );
+                copied += count;
             }
         }
-        // map user stack with U flags
-        let max_end_va: VirtAddr = max_end_vpn.into();
-        let mut user_stack_bottom: usize = max_end_va.into();
-        // guard page
-        user_stack_bottom += PAGE_SIZE;
-        let user_stack_top = user_stack_bottom + USER_STACK_SIZE;
-        memory_set.push(
-            MapArea::new(
-                user_stack_bottom.into(),
-                user_stack_top.into(),
-                MapType::Framed,
-                MapPermission::R | MapPermission::W | MapPermission::U,
-            ),
-            None,
-        );
-        // map TrapContext
-        memory_set.push(
-            MapArea::new(
-                TRAP_CONTEXT.into(),
-                TRAMPOLINE.into(),
-                MapType::Framed,
-                MapPermission::R | MapPermission::W,
-            ),
-            None,
-        );
-        (
-            memory_set,
-            user_stack_top,
-            elf.header.pt2.entry_point() as usize,
-        )
+        let stack_bottom = plan.end + PAGE_SIZE;
+        let stack_top = stack_bottom + USER_STACK_SIZE;
+        space.insert_framed_area(
+            stack_bottom.into(), stack_top.into(),
+            MapPermission::R | MapPermission::W | MapPermission::U,
+        )?;
+        space.insert_framed_area(
+            TRAP_CONTEXT.into(), TRAMPOLINE.into(), MapPermission::R | MapPermission::W,
+        )?;
+        Some((space, stack_top, plan.entry))
     }
-    ///Clone a same `MemorySet`
-    pub fn from_existed_user(user_space: &MemorySet) -> MemorySet {
-        let mut memory_set = Self::new_bare();
-        // map trampoline
-        memory_set.map_trampoline();
-        // copy data sections/trap_context/user_stack
-        for area in user_space.areas.iter() {
-            let new_area = MapArea::from_another(area);
-            memory_set.push(new_area, None);
-            // copy data from another space
+
+    /// Clone a user space without exposing partially copied mappings.
+    pub fn from_existed_user(user_space: &MemorySet) -> Option<MemorySet> {
+        let mut memory_set = Self::try_new_bare()?;
+        memory_set.map_trampoline()?;
+        for area in &user_space.areas {
+            memory_set.try_push(MapArea::from_another(area))?;
             for vpn in area.vpn_range {
-                let src_ppn = user_space.translate(vpn).unwrap().ppn();
-                let dst_ppn = memory_set.translate(vpn).unwrap().ppn();
-                dst_ppn
-                    .get_bytes_array()
-                    .copy_from_slice(src_ppn.get_bytes_array());
+                let src = user_space.translate(vpn)?.ppn().get_bytes_array();
+                let dst = memory_set.translate(vpn)?.ppn().get_bytes_array();
+                dst.copy_from_slice(src);
             }
         }
-        memory_set
+        Some(memory_set)
     }
     ///Refresh TLB with `sfence.vma`
     pub fn activate(&self) {
@@ -282,16 +241,11 @@ impl MemorySet {
     pub fn translate(&self, vpn: VirtPageNum) -> Option<PageTableEntry> {
         self.page_table.translate(vpn)
     }
-    ///Remove all `MapArea`
-    pub fn recycle_data_pages(&mut self) {
-        //*self = Self::new_bare();
-        self.areas.clear();
-    }
 }
 /// map area structure, controls a contiguous piece of virtual memory
 pub struct MapArea {
     vpn_range: VPNRange,
-    data_frames: BTreeMap<VirtPageNum, FrameTracker>,
+    data_frames: Vec<FrameTracker>,
     map_type: MapType,
     map_perm: MapPermission,
 }
@@ -307,7 +261,7 @@ impl MapArea {
         let end_vpn: VirtPageNum = end_va.ceil();
         Self {
             vpn_range: VPNRange::new(start_vpn, end_vpn),
-            data_frames: BTreeMap::new(),
+            data_frames: Vec::new(),
             map_type,
             map_perm,
         }
@@ -315,63 +269,48 @@ impl MapArea {
     pub fn from_another(another: &MapArea) -> Self {
         Self {
             vpn_range: VPNRange::new(another.vpn_range.get_start(), another.vpn_range.get_end()),
-            data_frames: BTreeMap::new(),
+            data_frames: Vec::new(),
             map_type: another.map_type,
             map_perm: another.map_perm,
         }
     }
-    pub fn map_one(&mut self, page_table: &mut PageTable, vpn: VirtPageNum) {
-        let ppn: PhysPageNum;
-        match self.map_type {
-            MapType::Identical => {
-                ppn = PhysPageNum(vpn.0);
-            }
-            MapType::Framed => {
-                let frame = frame_alloc().unwrap();
-                ppn = frame.ppn;
-                self.data_frames.insert(vpn, frame);
-            }
+    fn try_map(&mut self, page_table: &mut PageTable) -> Option<()> {
+        let framed = self.map_type == MapType::Framed;
+        if framed {
+            let count = self.vpn_range.get_end().0 - self.vpn_range.get_start().0;
+            self.data_frames.try_reserve_exact(count).ok()?;
         }
-        let pte_flags = PTEFlags::from_bits(self.map_perm.bits).unwrap();
-        page_table.map(vpn, ppn, pte_flags);
-    }
-    pub fn unmap_one(&mut self, page_table: &mut PageTable, vpn: VirtPageNum) {
-        if self.map_type == MapType::Framed {
-            self.data_frames.remove(&vpn);
-        }
-        page_table.unmap(vpn);
-    }
-    pub fn map(&mut self, page_table: &mut PageTable) {
+        let checkpoint = page_table.checkpoint();
+        let flags = PTEFlags::from_bits(self.map_perm.bits).unwrap();
         for vpn in self.vpn_range {
-            self.map_one(page_table, vpn);
-        }
-    }
-    pub fn unmap(&mut self, page_table: &mut PageTable) {
-        for vpn in self.vpn_range {
-            self.unmap_one(page_table, vpn);
-        }
-    }
-    /// data: start-aligned but maybe with shorter length
-    /// assume that all frames were cleared before
-    pub fn copy_data(&mut self, page_table: &PageTable, data: &[u8]) {
-        assert_eq!(self.map_type, MapType::Framed);
-        let mut start: usize = 0;
-        let mut current_vpn = self.vpn_range.get_start();
-        let len = data.len();
-        loop {
-            let src = &data[start..len.min(start + PAGE_SIZE)];
-            let dst = &mut page_table
-                .translate(current_vpn)
-                .unwrap()
-                .ppn()
-                .get_bytes_array()[..src.len()];
-            dst.copy_from_slice(src);
-            start += PAGE_SIZE;
-            if start >= len {
-                break;
+            let mapped = if framed {
+                frame_alloc().and_then(|frame| {
+                    page_table.try_map(vpn, frame.ppn, flags)?;
+                    self.data_frames.push(frame);
+                    Some(())
+                })
+            } else {
+                page_table.try_map(vpn, PhysPageNum(vpn.0), flags)
+            };
+            if mapped.is_none() {
+                for mapped_vpn in self.vpn_range {
+                    if mapped_vpn == vpn {
+                        break;
+                    }
+                    page_table.unmap(mapped_vpn);
+                }
+                page_table.rollback_paths(checkpoint);
+                return None;
             }
-            current_vpn.step();
         }
+        Some(())
+    }
+
+    fn unmap(&mut self, page_table: &mut PageTable) {
+        for vpn in self.vpn_range {
+            page_table.unmap(vpn);
+        }
+        self.data_frames.clear();
     }
 }
 

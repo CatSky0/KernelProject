@@ -210,6 +210,30 @@ pub(super) fn on_sleep_wake(task: Arc<TaskControlBlock>, slice: BlockedSlice, _a
     SCHEDULER.exclusive_access().on_wake(task, slice, now, false);
 }
 
+pub(super) fn on_pipe_block(_task: &TaskControlBlock, _id: usize, _write: bool) -> BlockedSlice {
+    let mut scheduler = SCHEDULER.exclusive_access();
+    #[cfg(any(feature = "trace", feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
+    let now = crate::timer::get_time();
+    #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
+    scheduler.account_running(now);
+    let slice = scheduler.on_block();
+    #[cfg(feature = "trace")]
+    _task.trace.identity(_task.getpid()).record(
+        now, if _write { crate::trace::Kind::PipeWriteBlock } else { crate::trace::Kind::PipeReadBlock },
+        _id as i64, trace_budget(&slice),
+    );
+    slice
+}
+
+pub(super) fn on_pipe_wake(task: Arc<TaskControlBlock>, slice: BlockedSlice, _id: usize) {
+    let now = crate::timer::get_time();
+    #[cfg(feature = "trace")]
+    task.trace.identity(task.getpid()).record(
+        now, crate::trace::Kind::PipeWake, _id as i64, trace_budget(&slice),
+    );
+    SCHEDULER.exclusive_access().on_wake(task, slice, now, false);
+}
+
 #[cfg(feature = "trace")]
 fn trace_budget(_slice: &BlockedSlice) -> usize {
     #[cfg(feature = "mlfq")]

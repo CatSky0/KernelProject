@@ -36,7 +36,8 @@ pub struct TaskControlBlockInner {
     pub task_status: TaskStatus,
     pub(super) child_wait: Option<super::ChildWait>,
     pub(super) timer_wait: Option<super::TimerWait>,
-    pub memory_set: MemorySet,
+    pub(super) pipe_wait: Option<super::PipeWait>,
+    memory_set: Option<MemorySet>,
     pub parent: Option<Weak<TaskControlBlock>>,
     pub children: Vec<Arc<TaskControlBlock>>,
     pub exit_code: i32,
@@ -48,7 +49,7 @@ impl TaskControlBlockInner {
         self.trap_cx_ppn.get_mut()
     }
     pub fn get_user_token(&self) -> usize {
-        self.memory_set.token()
+        self.memory_set.as_ref().expect("zombie has no address space").token()
     }
     fn get_status(&self) -> TaskStatus {
         self.task_status
@@ -64,22 +65,26 @@ impl TaskControlBlockInner {
             self.fd_table.len() - 1
         }
     }
+
+    pub(super) fn take_address_space(&mut self) -> Option<MemorySet> {
+        self.memory_set.take()
+    }
 }
 
 impl TaskControlBlock {
     pub fn inner_exclusive_access(&self) -> RefMut<'_, TaskControlBlockInner> {
         self.inner.exclusive_access()
     }
-    pub fn new(elf_data: &[u8]) -> Self {
+    pub fn new(inode: &easy_fs::Inode) -> Self {
         // memory_set with elf program headers/trampoline/trap context/user stack
-        let (memory_set, user_sp, entry_point) = MemorySet::from_elf(elf_data);
+        let (memory_set, user_sp, entry_point) = MemorySet::from_elf(inode).expect("load initproc");
         let trap_cx_ppn = memory_set
             .translate(VirtAddr::from(TRAP_CONTEXT).into())
             .unwrap()
             .ppn();
         // alloc a pid and a kernel stack in kernel space
-        let pid_handle = pid_alloc();
-        let kernel_stack = KernelStack::new(&pid_handle);
+        let pid_handle = pid_alloc().expect("allocate initproc PID");
+        let kernel_stack = KernelStack::try_new(&pid_handle).expect("allocate initproc stack");
         let kernel_stack_top = kernel_stack.get_top();
         let task_control_block = Self {
             pid: pid_handle,
@@ -100,7 +105,8 @@ impl TaskControlBlock {
                     task_status: TaskStatus::Ready,
                     child_wait: None,
                     timer_wait: None,
-                    memory_set,
+                    pipe_wait: None,
+                    memory_set: Some(memory_set),
                     parent: None,
                     children: Vec::new(),
                     exit_code: 0,
@@ -131,9 +137,9 @@ impl TaskControlBlock {
             .lifecycle(crate::trace::Kind::Create, 0);
         task_control_block
     }
-    pub fn exec(&self, elf_data: &[u8], name: String) {
+    pub fn exec(&self, inode: &easy_fs::Inode, name: String) -> Option<()> {
         // memory_set with elf program headers/trampoline/trap context/user stack
-        let (memory_set, user_sp, entry_point) = MemorySet::from_elf(elf_data);
+        let (memory_set, user_sp, entry_point) = MemorySet::from_elf(inode)?;
         let trap_cx_ppn = memory_set
             .translate(VirtAddr::from(TRAP_CONTEXT).into())
             .unwrap()
@@ -143,7 +149,7 @@ impl TaskControlBlock {
         let mut inner = self.inner_exclusive_access();
         // substitute memory_set
         inner.name = name;
-        inner.memory_set = memory_set;
+        inner.memory_set = Some(memory_set);
         // update trap_cx ppn
         inner.trap_cx_ppn = trap_cx_ppn;
         // initialize trap_cx
@@ -155,31 +161,32 @@ impl TaskControlBlock {
             linker_symbol_addr!(trap_handler),
         );
         *inner.get_trap_cx() = trap_cx;
-        // **** release current PCB
+        Some(())
     }
-    pub fn fork(self: &Arc<TaskControlBlock>) -> Arc<TaskControlBlock> {
-        // ---- hold parent PCB lock
+    pub fn fork(self: &Arc<TaskControlBlock>) -> Option<Arc<TaskControlBlock>> {
+        super::reserve_task_slots(super::pid::live_count() + 1)?;
         let mut parent_inner = self.inner_exclusive_access();
+        parent_inner.children.try_reserve(1).ok()?;
+        let mut name = String::new();
+        name.try_reserve_exact(parent_inner.name.len()).ok()?;
+        name.push_str(&parent_inner.name);
+        let mut new_fd_table = Vec::new();
+        new_fd_table.try_reserve_exact(parent_inner.fd_table.len()).ok()?;
+        new_fd_table.extend(parent_inner.fd_table.iter().cloned());
+        let mut task_storage = Arc::try_new_uninit().ok()?;
         // copy user space(include trap context)
-        let memory_set = MemorySet::from_existed_user(&parent_inner.memory_set);
+        let memory_set = MemorySet::from_existed_user(
+            parent_inner.memory_set.as_ref().expect("fork from a zombie"),
+        )?;
         let trap_cx_ppn = memory_set
             .translate(VirtAddr::from(TRAP_CONTEXT).into())
             .unwrap()
             .ppn();
         // alloc a pid and a kernel stack in kernel space
-        let pid_handle = pid_alloc();
-        let kernel_stack = KernelStack::new(&pid_handle);
+        let pid_handle = pid_alloc()?;
+        let kernel_stack = KernelStack::try_new(&pid_handle)?;
         let kernel_stack_top = kernel_stack.get_top();
-        // copy fd table
-        let mut new_fd_table: Vec<Option<Arc<dyn File + Send + Sync>>> = Vec::new();
-        for fd in parent_inner.fd_table.iter() {
-            if let Some(file) = fd {
-                new_fd_table.push(Some(file.clone()));
-            } else {
-                new_fd_table.push(None);
-            }
-        }
-        let task_control_block = Arc::new(TaskControlBlock {
+        Arc::get_mut(&mut task_storage).unwrap().write(TaskControlBlock {
             pid: pid_handle,
             #[cfg(feature = "benchmark")]
             bench_worker: crate::benchmark::child(self.getpid()),
@@ -190,7 +197,7 @@ impl TaskControlBlock {
             kernel_stack,
             inner: unsafe {
                 UPSafeCell::new(TaskControlBlockInner {
-                    name: parent_inner.name.clone(),
+                    name,
                     usage: Default::default(),
                     trap_cx_ppn,
                     base_size: parent_inner.base_size,
@@ -198,7 +205,8 @@ impl TaskControlBlock {
                     task_status: TaskStatus::Ready,
                     child_wait: None,
                     timer_wait: None,
-                    memory_set,
+                    pipe_wait: None,
+                    memory_set: Some(memory_set),
                     parent: Some(Arc::downgrade(self)),
                     children: Vec::new(),
                     exit_code: 0,
@@ -206,6 +214,7 @@ impl TaskControlBlock {
                 })
             },
         });
+        let task_control_block = unsafe { task_storage.assume_init() };
         // add child
         parent_inner.children.push(task_control_block.clone());
         // modify kernel_sp in trap_cx
@@ -218,9 +227,7 @@ impl TaskControlBlock {
             .trace
             .identity(task_control_block.getpid())
             .lifecycle(crate::trace::Kind::Create, self.trace.id as i64);
-        task_control_block
-        // **** release child PCB
-        // ---- release parent PCB
+        Some(task_control_block)
     }
     pub fn getpid(&self) -> usize {
         self.pid.0

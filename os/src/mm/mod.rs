@@ -5,6 +5,7 @@
 //! map area and memory set, is implemented here.
 //!
 //! Every task or process has a memory_set to control its virtual memory.
+mod elf;
 mod address;
 mod frame_allocator;
 mod heap_allocator;
@@ -16,6 +17,7 @@ use address::VPNRange;
 pub use address::{PhysAddr, PhysPageNum, StepByOne, VirtAddr, VirtPageNum};
 pub use frame_allocator::{FrameTracker, frame_alloc, frame_dealloc};
 pub(crate) use frame_allocator::frame_counts;
+pub(crate) use heap_allocator::heap_usage;
 pub use memory_set::remap_test;
 pub use memory_set::{KERNEL_SPACE, MapPermission, MemorySet, kernel_token};
 use page_table::PTEFlags;

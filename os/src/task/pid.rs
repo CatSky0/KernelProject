@@ -19,12 +19,14 @@ impl PidAllocator {
         }
     }
     ///Allocate a pid
-    pub fn alloc(&mut self) -> PidHandle {
+    pub fn alloc(&mut self) -> Option<PidHandle> {
         if let Some(pid) = self.recycled.pop() {
-            PidHandle(pid)
+            Some(PidHandle(pid))
         } else {
+            // Guarantee one recycling slot for every PID ever issued.
+            self.recycled.try_reserve(self.current).ok()?;
             self.current += 1;
-            PidHandle(self.current - 1)
+            Some(PidHandle(self.current - 1))
         }
     }
     ///Recycle a pid
@@ -53,8 +55,13 @@ impl Drop for PidHandle {
     }
 }
 ///Allocate a pid from PID_ALLOCATOR
-pub fn pid_alloc() -> PidHandle {
+pub fn pid_alloc() -> Option<PidHandle> {
     PID_ALLOCATOR.exclusive_access().alloc()
+}
+
+pub(super) fn live_count() -> usize {
+    let pids = PID_ALLOCATOR.exclusive_access();
+    pids.current - 1 - pids.recycled.len()
 }
 
 /// Return (bottom, top) of a kernel stack in kernel space.
@@ -70,15 +77,15 @@ pub struct KernelStack {
 
 impl KernelStack {
     ///Create a kernelstack from pid
-    pub fn new(pid_handle: &PidHandle) -> Self {
+    pub fn try_new(pid_handle: &PidHandle) -> Option<Self> {
         let pid = pid_handle.0;
         let (kernel_stack_bottom, kernel_stack_top) = kernel_stack_position(pid);
         KERNEL_SPACE.exclusive_access().insert_framed_area(
             kernel_stack_bottom.into(),
             kernel_stack_top.into(),
             MapPermission::R | MapPermission::W,
-        );
-        KernelStack { pid: pid_handle.0 }
+        )?;
+        Some(KernelStack { pid })
     }
     #[allow(unused)]
     ///Push a value on top of kernelstack

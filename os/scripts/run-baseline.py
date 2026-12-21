@@ -25,6 +25,16 @@ PROGRAMS = {
     "gateway_normal": b"[gateway] ALL PASSED",
     "gateway_burst": b"[gateway] ALL PASSED",
     "sleep_tests": b"[sleep-tests] ALL PASSED",
+    "pipe_tests": b"[pipe-tests] ALL PASSED",
+    "release_tests": b"[release] ALL PASSED",
+    "resource_tests": b"[resource-tests] ALL PASSED",
+    "zombie_probe": b"[zombie-probe] before=",
+    "trace_mem_probe": b"[trace-mem-probe] ALL PASSED",
+    "ipc_demo": b"[ipc-demo] ALL PASSED",
+    "gateway_ipc_normal": b"[gateway-ipc] records=24 bytes=64 ALL PASSED",
+    "gateway_ipc_burst": b"[gateway-ipc] records=24 bytes=64 ALL PASSED",
+    "gateway_ipc_normal_poll": b"[gateway-ipc] records=24 bytes=64 ALL PASSED",
+    "gateway_ipc_burst_poll": b"[gateway-ipc] records=24 bytes=64 ALL PASSED",
     "sleep_simple": b"r_sleep passed!",
     "forktest2": b"forktest2 test passed!",
     "sleep_align_tests": b"[sleep-align] ALL PASSED",
@@ -39,7 +49,7 @@ def run(os_dir, log_path, scheduler, program, trace=False, *, config=None, comma
     scheduler_banner = f"[kernel] scheduler: {scheduler}".encode()
     command = command or [
         "make", "--no-print-directory", "boot", f"SCHED={scheduler}", f"TRACE={int(trace)}",
-        f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests', 'trace_owner_tests', 'wait_tests', 'gateway_normal', 'gateway_burst', 'sleep_tests', 'sleep_align_tests', 'sleep_simple', 'forktest2'))}",
+        f"ICOUNT={int(program not in ('baseline_tests','mlfq_tests','trace_priority_tests','benchmark_tests'))}",
     ]
     with log_path.open("wb") as log, subprocess.Popen(
         command,
@@ -53,6 +63,7 @@ def run(os_dir, log_path, scheduler, program, trace=False, *, config=None, comma
         deadline = time.monotonic() + timeout
         output = bytearray()
         started = False
+        followup = None
         try:
             while events.select(max(0, deadline - time.monotonic())):
                 chunk = os.read(guest.stdout.fileno(), 4096)
@@ -71,11 +82,22 @@ def run(os_dir, log_path, scheduler, program, trace=False, *, config=None, comma
                     guest.stdin.write((config + "\n").encode("ascii"))
                     guest.stdin.flush()
                     config = None
+                if followup is not None:
+                    reply = output[followup:]
+                    if b"RV64 / Sv39 / QEMU virt" in reply and reply.endswith(b">> "):
+                        print(f"{scheduler}: {program} and Shell info passed. Serial log: {log_path}")
+                        return
+                    continue
                 if started and output.endswith((b">> ", b">> \n", b">> \r\n")) and (
                     exit_status := SHELL_RESULT.search(output)
                 ):
                     if exit_status[1] != b"0" or PROGRAMS[program] not in output:
                         raise RuntimeError(f"{program} failed")
+                    if program == "release_tests":
+                        followup = len(output)
+                        guest.stdin.write(b"info\n")
+                        guest.stdin.flush()
+                        continue
                     print(f"{scheduler}: Shell and {program} passed. Serial log: {log_path}")
                     return
                 if time.monotonic() >= deadline:

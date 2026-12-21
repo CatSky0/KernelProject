@@ -90,9 +90,20 @@ endif
 SCHED_FLAGS += --features sleep-test-align
 KERNEL_TARGET_DIR := $(KERNEL_TARGET_DIR)-align-test
 endif
+ifeq ($(TRACE_WIDE),1)
+ifneq ($(TRACE),1)
+$(error TRACE_WIDE=1 requires TRACE=1)
+endif
+SCHED_FLAGS += --features trace-wide
+KERNEL_TARGET_DIR := $(KERNEL_TARGET_DIR)-wide
+endif
+ifeq ($(RELEASE_PRESSURE_TEST),1)
+SCHED_FLAGS += --features release-pressure-test
+KERNEL_TARGET_DIR := $(KERNEL_TARGET_DIR)-release-pressure
+endif
 KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
 INIT ?= initproc
-FS_IMG := ../user/target/$(TARGET)/release/$(INIT).img
+FS_IMG ?= ../user/target/$(TARGET)/release/$(INIT).img
 QEMU := qemu-system-riscv64
 QEMU_ARGS := -machine virt -m 128M -smp 1 -nographic -bios default \
 	-kernel $(KERNEL_ELF) -global virtio-mmio.force-legacy=true \

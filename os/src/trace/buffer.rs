@@ -1,11 +1,47 @@
 use super::event::Event;
 
+#[cfg(feature = "trace-wide")]
+type Slot = Event;
+
+#[cfg(not(feature = "trace-wide"))]
+#[derive(Clone, Copy)]
+struct Slot {
+    time: usize,
+    pid: usize,
+    task: usize,
+    arg0: i64,
+    arg1: usize,
+    kind: super::event::Kind,
+    level: u8,
+}
+
+#[cfg(not(feature = "trace-wide"))]
+impl Slot {
+    const EMPTY: Self = Self {
+        time: 0, pid: 0, task: 0, arg0: 0, arg1: 0,
+        kind: super::event::Kind::Create, level: 0,
+    };
+
+    fn pack(e: Event) -> Self {
+        Self { time: e.time, pid: e.pid, task: e.task, kind: e.kind,
+            arg0: e.arg0, arg1: e.arg1, level: e.level.try_into().expect("queue level") }
+    }
+
+    fn unpack(self, seq: usize) -> Event {
+        Event { seq, time: self.time, pid: self.pid, task: self.task,
+            kind: self.kind, arg0: self.arg0, arg1: self.arg1, level: self.level.into() }
+    }
+}
+
+pub(super) const SLOT_BYTES: usize = core::mem::size_of::<Slot>();
+
 pub(super) const MAX_CAPACITY: usize = 32768;
 
 pub(super) struct Capture {
     #[cfg(feature = "deadline-metrics")]
     pub(super) timer_start: [usize; 13],
     pub(super) sleep_events: bool,
+    pub(super) pipe_events: bool,
     #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
     previous: Option<[[usize; 3]; 3]>,
     pub(super) owner: usize,
@@ -19,7 +55,7 @@ pub(super) struct Capture {
 }
 
 pub(super) struct Buffer {
-    events: [Event; MAX_CAPACITY],
+    events: [Slot; MAX_CAPACITY],
     pub(super) capture: Option<Capture>,
     next_seq: usize,
     next_session: usize,
@@ -35,7 +71,7 @@ impl Capture {
 impl Buffer {
     pub(super) const fn new() -> Self {
         Self {
-            events: [Event::EMPTY; MAX_CAPACITY],
+            events: [Slot::EMPTY; MAX_CAPACITY],
             capture: None,
             next_seq: 1,
             next_session: 1,
@@ -50,6 +86,7 @@ impl Buffer {
         self.next_session = session.checked_add(1)?;
         self.capture = Some(Capture {
             sleep_events: capacity > 8192,
+            pipe_events: false,
             #[cfg(feature = "deadline-metrics")]
             timer_start: crate::timer::statistics(),
             #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
@@ -86,20 +123,32 @@ impl Buffer {
         capture.sleep_events |= matches!(
             event.kind, super::event::Kind::Sleep | super::event::Kind::SleepWake | super::event::Kind::SleepReturn
         );
+        use super::event::Kind;
+        capture.pipe_events |= matches!(event.kind, Kind::PipeCreate | Kind::PipeReadBlock
+            | Kind::PipeWriteBlock | Kind::PipeWake | Kind::PipeClose | Kind::PipeIo | Kind::PipeFree);
         event.seq = self.next_seq;
         self.next_seq = self
             .next_seq
             .checked_add(1)
             .expect("trace sequence exhausted");
         if capture.stored < capture.capacity {
-            self.events[capture.stored] = event;
+            #[cfg(feature = "trace-wide")]
+            { self.events[capture.stored] = event; }
+            #[cfg(not(feature = "trace-wide"))]
+            { self.events[capture.stored] = Slot::pack(event); }
             capture.stored += 1;
         } else {
             capture.dropped += 1;
         }
     }
 
-    pub(super) fn events(&self, capture: &Capture) -> &[Event] {
-        &self.events[..capture.stored]
+    pub(super) fn events(&self, capture: &Capture) -> impl Iterator<Item = Event> + '_ {
+        let _first = capture.first;
+        let slots = self.events[..capture.stored].iter().copied();
+        #[cfg(feature = "trace-wide")]
+        let events = slots;
+        #[cfg(not(feature = "trace-wide"))]
+        let events = slots.enumerate().map(move |(i, slot)| slot.unpack(_first+i));
+        events
     }
 }

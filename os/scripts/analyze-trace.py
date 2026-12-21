@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate KTRACE v1/v2 and reconstruct CPU, ready and wait intervals."""
+"""Validate KTRACE v1/v2/v3 and reconstruct CPU, ready and wait intervals."""
 
 import argparse
 import csv
@@ -102,6 +102,7 @@ class Task:
     wait_target: int = None
     sleep_deadline: int = None
     sleep_budget: int = None
+    pipe_wait: tuple = None
     first_ready: int = None
     first_dispatch: int = None
     since: int = None
@@ -141,6 +142,7 @@ class Timeline:
         self.pids = {}
         self.running = None
         self.intervals = []
+        self.pipes = {}
 
     def close_interval(self, task, time, kind):
         duration = time - task.since
@@ -149,10 +151,13 @@ class Timeline:
 
     def step(self, event):
         time, task_id, kind, level, arg = event.time, event.task, event.kind, event.level, event.arg0
-        if kind in ("SLEEP", "SLEEP_WAKE", "SLEEP_RETURN") and self.meta["v"] != 2:
-            raise ValueError("sleep events require KTRACE v2")
+        if kind in ("SLEEP", "SLEEP_WAKE", "SLEEP_RETURN") and self.meta["v"] < 2:
+            raise ValueError("sleep events require KTRACE v2 or v3")
+        is_pipe = kind.startswith("PIPE_")
+        if is_pipe and (self.meta["v"] != 3 or arg <= 0 or event.arg1 < 0):
+            raise ValueError("invalid pipe event or trace version")
         if (task_id <= 0 or event.pid <= 0 or level not in range(3)
-                or (kind not in ("WAKEUP", "MARK", "WAIT_WAKE", "SLEEP", "SLEEP_WAKE")
+                or (not is_pipe and kind not in ("WAKEUP", "MARK", "WAIT_WAKE", "SLEEP", "SLEEP_WAKE")
                     and event.arg1 != 0)):
             raise ValueError("invalid task, PID, priority or reserved argument")
         if self.meta["policy"] == "rr" and level != 0:
@@ -168,6 +173,43 @@ class Timeline:
         task = self.tasks.get(task_id)
         if task is None or task.pid != event.pid:
             raise ValueError("missing CREATE or PID changed within a lifecycle")
+        if is_pipe:
+            pipe = self.pipes.get(arg)
+            if pipe is not None and pipe["freed"]:
+                raise ValueError("event after pipe release")
+            if kind == "PIPE_CREATE":
+                if pipe is not None or not 0 < event.arg1 <= 4096 or self.running != task_id:
+                    raise ValueError("invalid or duplicate pipe create")
+                self.pipes[arg] = dict(capacity=event.arg1, bytes=0, read=True, write=True, freed=False)
+                return
+            if kind in ("PIPE_CLOSE", "PIPE_FREE", "PIPE_IO"):
+                if kind == "PIPE_IO" and (event.arg1 < 2 or self.running != task_id):
+                    raise ValueError("invalid pipe transfer or CPU owner")
+                if kind == "PIPE_CLOSE" and event.arg1 not in (0, 1):
+                    raise ValueError("invalid pipe end")
+                if pipe is None:
+                    # An inherited endpoint may predate the trace. Keep its
+                    # unknown occupancy distinct from observed empty pipes.
+                    pipe = self.pipes.setdefault(arg, dict(capacity=None, bytes=None,
+                        read=True, write=True, freed=False))
+                if kind == "PIPE_CLOSE":
+                    side = "write" if event.arg1 else "read"
+                    if not pipe[side]:
+                        raise ValueError("duplicate pipe end close")
+                    pipe[side] = False
+                elif kind == "PIPE_FREE":
+                    if event.arg1 or (pipe["capacity"] is not None and (pipe["read"] or pipe["write"])):
+                        raise ValueError("pipe freed with live endpoints")
+                    pipe["freed"] = True
+                else:
+                    n, write = divmod(event.arg1,2)
+                    if (write and not (pipe["read"] and pipe["write"])) or (not write and not pipe["read"]):
+                        raise ValueError("transfer through closed pipe")
+                    if pipe["capacity"] is not None:
+                        pipe["bytes"] += n if write else -n
+                        if not 0 <= pipe["bytes"] <= pipe["capacity"]:
+                            raise ValueError("pipe occupancy out of bounds")
+                return
         if kind == "DEMOTE":
             if (self.meta["policy"] == "rr" or task.state != "stopped"
                     or arg != task.level or level != arg + 1):
@@ -213,7 +255,7 @@ class Timeline:
             task.task_changes_in += int(arg != 0 and arg != task_id)
             task.state, task.since = "running", time
             self.running = task_id
-        elif kind in ("PREEMPT", "YIELD", "EXIT", "BLOCK", "SLEEP") and task.state == "running":
+        elif kind in ("PREEMPT", "YIELD", "EXIT", "BLOCK", "SLEEP", "PIPE_READ_BLOCK", "PIPE_WRITE_BLOCK") and task.state == "running":
             if self.running != task_id:
                 raise ValueError("stop does not match CPU owner")
             if kind == "PREEMPT":
@@ -237,6 +279,16 @@ class Timeline:
                 if arg <= 0 or event.arg1 < 0 or task.sleep_deadline is not None:
                     raise ValueError("invalid or repeated sleep")
                 task.sleep_deadline, task.sleep_budget = arg, event.arg1
+            elif kind in ("PIPE_READ_BLOCK", "PIPE_WRITE_BLOCK"):
+                write = kind == "PIPE_WRITE_BLOCK"
+                if pipe is not None:
+                    if write and (not pipe["read"] or not pipe["write"] or
+                                  pipe["capacity"] is not None and pipe["bytes"] != pipe["capacity"]):
+                        raise ValueError("writer blocked without backpressure")
+                    if not write and (not pipe["write"] or not pipe["read"] or
+                                      pipe["capacity"] is not None and pipe["bytes"] != 0):
+                        raise ValueError("reader blocked with data or EOF")
+                task.pipe_wait = (arg, event.arg1, write)
             else:
                 if task.sleep_deadline is not None:
                     raise ValueError("exit before sleep returned")
@@ -244,8 +296,9 @@ class Timeline:
             task.cpu += self.close_interval(task, time, "RUN")
             task.context_switch_out += 1
             self.running = None
-            task.state = {"EXIT": "zombie", "BLOCK": "blocked", "SLEEP": "sleeping"}.get(kind, "stopped")
-            task.since = time if kind in ("BLOCK", "SLEEP") else None
+            task.state = {"EXIT": "zombie", "BLOCK": "blocked", "SLEEP": "sleeping",
+                          "PIPE_READ_BLOCK": "pipe_blocked", "PIPE_WRITE_BLOCK": "pipe_blocked"}.get(kind, "stopped")
+            task.since = time if task.state in ("blocked","sleeping","pipe_blocked") else None
         elif kind == "WAKEUP" and task.state == "blocked":
             child = self.tasks.get(arg)
             if (child is None or child.state != "zombie" or child.parent != task_id
@@ -258,6 +311,17 @@ class Timeline:
                 raise ValueError("premature, mismatched or budget-changing sleep wake")
             self.close_interval(task, time, "SLEEP")
             task.state, task.since, task.sleep_budget = "stopped", None, None
+        elif kind == "PIPE_WAKE" and task.state == "pipe_blocked":
+            if task.pipe_wait[:2] != (arg,event.arg1):
+                raise ValueError("pipe wake identity or saved budget changed")
+            if pipe is not None and pipe["capacity"] is not None:
+                _,_,write = task.pipe_wait
+                ready = (not pipe["read"] or pipe["bytes"] < pipe["capacity"]) if write else (
+                    not pipe["write"] or pipe["bytes"] > 0)
+                if not ready:
+                    raise ValueError("pipe wake before resource or peer close")
+            self.close_interval(task,time,"PIPE_WRITE" if task.pipe_wait[2] else "PIPE_READ")
+            task.state, task.since, task.pipe_wait = "stopped", None, None
         elif kind == "REAP" and task.state == "zombie" and arg > 0 and arg != task_id:
             task.reap, task.state = time, "reaped"
             del self.pids[task.pid]
@@ -272,7 +336,7 @@ def assess(capture, expected_first=None):
     if not meta or not capture.trailer:
         errors.append("missing valid BEGIN or END")
     if meta:
-        if (meta["v"] not in (1, 2) or meta["policy"] not in POLICIES or meta["session"] <= 0
+        if (meta["v"] not in (1, 2, 3) or meta["policy"] not in POLICIES or meta["session"] <= 0
                 or meta["owner"] <= 0 or meta["hz"] <= 0 or meta["first"] <= 0
                 or not 0 <= meta["dropped"]
                 or not 0 <= meta["stored"] <= meta["capacity"] <= (8192 if meta["v"] == 1 else 32768)

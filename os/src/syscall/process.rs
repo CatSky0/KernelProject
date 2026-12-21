@@ -1,4 +1,4 @@
-use crate::fs::{OpenFlags, open_file};
+use crate::fs::ROOT_INODE;
 use crate::mm::user_access;
 use crate::task::{
     TaskControlBlock, add_task, current_task, current_user_token, exit_current_and_run_next,
@@ -26,20 +26,20 @@ pub fn sys_getpid() -> isize {
 }
 
 pub fn sys_fork() -> isize {
-    let child = fork_child(0);
+    let Some(child) = fork_child(0) else { return -1; };
     let pid = child.pid.0;
     add_task(child);
     pid as isize
 }
 
-fn fork_child(child_result: usize) -> Arc<TaskControlBlock> {
+fn fork_child(child_result: usize) -> Option<Arc<TaskControlBlock>> {
     let current_task = current_task().unwrap();
-    let new_task = current_task.fork();
+    let new_task = current_task.fork()?;
     // modify trap context of new_task, because it returns immediately after switching
     let trap_cx = new_task.inner_exclusive_access().get_trap_cx();
     // we do not have to move to next instruction since we have done it before
     trap_cx.x[10] = child_result;
-    new_task
+    Some(new_task)
 }
 
 #[cfg(feature = "mlfq-accounting-test")]
@@ -51,7 +51,8 @@ pub(super) fn sys_start_accounting_experiment(reverse: usize) -> isize {
     // There is no scheduling point in this syscall. Both workers are ready
     // at Q0 before either worker can run, even if a tick is already pending.
     for slot in [reverse, 1 - reverse] {
-        crate::task::enqueue_accounting_worker(fork_child(slot), slot);
+        let Some(child) = fork_child(slot) else { return -1; };
+        crate::task::enqueue_accounting_worker(child, slot);
     }
     2
 }
@@ -96,17 +97,10 @@ pub fn sys_exec(path: *const u8) -> isize {
     let Some(path) = user_access::path(token, path) else {
         return -1;
     };
-    if let Some(app_inode) = open_file(path.as_str(), OpenFlags::RDONLY) {
-        let all_data = app_inode.read_all();
-        if !user_access::user_elf(&all_data) {
-            return -1;
-        }
-        let task = current_task().unwrap();
-        task.exec(all_data.as_slice(), path);
-        0
-    } else {
-        -1
-    }
+    let Some(inode) = ROOT_INODE.find(&path) else {
+        return -1;
+    };
+    if current_task().unwrap().exec(&inode, path).is_some() { 0 } else { -1 }
 }
 
 #[cfg(feature = "mlfq-starvation-test")]
@@ -167,7 +161,7 @@ pub(super) fn sys_starvation(op: usize, value: usize) -> isize {
         return if matches!(op, 0 | 3) { -1 } else { status };
     }
     let child_result = if op == 3 { value } else { 0 };
-    let child = fork_child(child_result);
+    let Some(child) = fork_child(child_result) else { return -1; };
     let pid = child.getpid();
     let role = if op == 0 {
         Role::Background

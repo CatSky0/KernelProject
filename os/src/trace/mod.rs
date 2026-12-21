@@ -12,6 +12,10 @@ use crate::sync::UPSafeCell;
 use crate::timer::get_time;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+pub(crate) fn capacity() -> (usize, usize) {
+    (buffer::MAX_CAPACITY, buffer::SLOT_BYTES)
+}
+
 static NEXT_TASK: AtomicUsize = AtomicUsize::new(1);
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 // Only the single hart accesses the buffer and no capture operation schedules.
@@ -201,7 +205,7 @@ pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
             }
             println!(
                 "KTRACE BEGIN v={} session={} owner={} policy={} hz={} start={} end={} capacity={} first={} stored={} dropped={}",
-                if capture.sleep_events { 2 } else { 1 },
+                if capture.pipe_events { 3 } else if capture.sleep_events { 2 } else { 1 },
                 capture.session,
                 capture.owner,
                 crate::task::SCHEDULER_NAME,
