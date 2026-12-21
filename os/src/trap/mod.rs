@@ -16,8 +16,7 @@ mod context;
 
 use crate::config::{TRAMPOLINE, TRAP_CONTEXT};
 use crate::syscall::syscall;
-use crate::task::{current_trap_cx, current_user_token, exit_current_and_run_next, on_timer_tick};
-use crate::timer::set_next_trigger;
+use crate::task::{current_trap_cx, current_user_token, exit_current_and_run_next};
 use core::arch::{asm, global_asm};
 use riscv::interrupt::{Exception, Interrupt, Trap};
 use riscv::register::{mtvec::TrapMode, scause, sie, stval, stvec};
@@ -95,8 +94,7 @@ pub fn trap_handler() -> ! {
             exit_current_and_run_next(-3);
         }
         Trap::Interrupt(Interrupt::SupervisorTimer) => {
-            set_next_trigger();
-            on_timer_tick();
+            crate::timer::on_interrupt();
         }
         _ => {
             println!(
@@ -115,6 +113,8 @@ pub fn trap_handler() -> ! {
 /// set the reg a0 = trap_cx_ptr, reg a1 = phy addr of usr page table,
 /// finally, jump to new addr of __restore asm function
 pub fn trap_return() -> ! {
+    #[cfg(feature = "deadline-preempt")]
+    crate::timer::arm(crate::task::budget_deadline());
     set_user_trap_entry();
     let trap_cx_ptr = TRAP_CONTEXT;
     let user_satp = current_user_token();

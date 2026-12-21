@@ -3,6 +3,8 @@ use super::event::Event;
 pub(super) const MAX_CAPACITY: usize = 8192;
 
 pub(super) struct Capture {
+    #[cfg(feature = "deadline-metrics")]
+    pub(super) timer_start: [usize; 7],
     #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
     previous: Option<[[usize; 3]; 3]>,
     pub(super) owner: usize,
@@ -46,6 +48,8 @@ impl Buffer {
         let session = self.next_session;
         self.next_session = session.checked_add(1)?;
         self.capture = Some(Capture {
+            #[cfg(feature = "deadline-metrics")]
+            timer_start: crate::timer::statistics(),
             #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
             previous: Some(crate::task::monitor::begin_overruns()),
             owner,

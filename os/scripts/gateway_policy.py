@@ -16,33 +16,48 @@ query = load_neighbor("analyze-query-return")
 trace = gateway.trace
 require = analysis.require
 write_csv = analysis.write_csv
-VERSION = "0.12.1"
+VERSION = "0.13.0"
 SCENES = {"normal": (6, 6, 6, 6), "burst": (12, 4, 4, 4)}
 WORK = dict(background=6, records=384, passes=8192, checkpoint=16,
             query_count=24, query_size=16, batch_count=4, batch_size=192, batch_passes=256,
             arrivals={k: list(v) for k, v in SCENES.items()}, checksum=8247587851)
 IMAGE = Path("..") / "user" / "target" / TARGET / "release/initproc.img"
 RUNTIME = ("mlfq-runtime", "mlfq-aging")
+TIMER_MODES = ("periodic", "deadline")
 
 
-def schedule(policies, scenes, repeats, seed):
+def schedule(policies, scenes, repeats, seed, timer_modes=None):
     rng = random.Random(seed)
     rows = []
     for repeat in range(1, repeats + 1):
-        block = [(scene, policy) for scene in scenes for policy in policies]
+        block = [(scene, policy, timer) for scene in scenes for policy in policies
+                 for timer in (timer_modes or [None])]
         rng.shuffle(block)
-        for scene, policy in block:
-            rid = f"{len(rows)+1:03d}-{scene}-{policy}-r{repeat:02d}"
-            rows.append(dict(id=rid, repeat=repeat, scene=scene, policy=policy,
-                             program="gateway_" + scene))
+        for scene, policy, timer in block:
+            suffix = f"-{timer}" if timer else ""
+            rid = f"{len(rows)+1:03d}-{scene}-{policy}{suffix}-r{repeat:02d}"
+            row = dict(id=rid, repeat=repeat, scene=scene, policy=policy,
+                       program="gateway_" + scene)
+            if timer is not None:
+                row["timer_mode"] = timer
+            rows.append(row)
     return rows
 
 
-def commands(policy, observe):
+def build_key(policy, timer_mode=None):
+    return policy if timer_mode is None else f"{policy}-{timer_mode}"
+
+
+def commands(policy, observe, timer_mode=None):
     opts = [f"SCHED={policy}", "TRACE=1", "BENCH=0", "AGING_MS=200",
             "WAIT_WAKE_PRIORITY=0", "WAIT_WAKE_Q0_DEMOTION=0", "ICOUNT=1",
             "SNAPSHOT=1", f"GATEWAY_STATS={int(observe)}", "TARGET_SUFFIX=", "INIT=initproc"]
     directory = policy + "-trace" + ("-gateway" if observe else "")
+    if timer_mode is not None:
+        require(timer_mode in TIMER_MODES and policy in RUNTIME and observe,
+                "timer matrix requires a runtime policy and observations")
+        opts += [f"DEADLINE_PREEMPT={int(timer_mode == 'deadline')}", "DEADLINE_METRICS=1"]
+        directory += ("-deadline" if timer_mode == "deadline" else "") + "-timer-stats"
     elf = f"target/{directory}/{TARGET}/release/os"
     boot = ["qemu-system-riscv64", "-machine", "virt", "-m", "128M", "-smp", "1",
             "-nographic", "-bios", "default", "-kernel", elf,
@@ -54,20 +69,26 @@ def commands(policy, observe):
 
 
 def validate_plan(plan):
-    require(plan["version"] in ("0.12.0", VERSION) and plan["workload"] == WORK, "wrong version/workload")
+    require(plan["version"] in ("0.12.0", "0.12.1", VERSION) and plan["workload"] == WORK,
+            "wrong version/workload")
     for values, options in ((plan["policies"], POLICIES), (plan["scenes"], SCENES)):
         require(values and len(set(values)) == len(values) and set(values) <= set(options),
                 "invalid or duplicate matrix dimension")
     require(plan["repeats"] >= 1 and plan["phase"] in ("quick", "formal", "control"),
             "invalid phase or repeats")
     require(plan["observe"] == (plan["phase"] != "control"), "wrong observation mode")
+    timer_modes = plan.get("timer_modes")
+    if timer_modes is not None:
+        require(plan["version"] == VERSION and plan["observe"]
+                and set(plan["policies"]) <= set(RUNTIME)
+                and timer_modes == list(TIMER_MODES), "invalid timer comparison")
     require(plan["phase"] != "quick" or plan["repeats"] == 1, "pilot must run once")
     if plan["phase"] == "formal":
-        require(plan["pilot"]["validated"] == len(plan["scenes"])*len(plan["policies"]) and
+        require(plan["pilot"]["validated"] == len(plan["scenes"])*len(plan["policies"])*len(timer_modes or [None]) and
                 re.fullmatch("[0-9a-f]{64}", plan["pilot"]["plan_sha256"]), "missing pilot acceptance")
         if plan.get("opensbi"):
             require(plan["opensbi"] == plan["pilot"]["opensbi"], "firmware differs from pilot")
-    expected = schedule(plan["policies"], plan["scenes"], plan["repeats"], plan["seed"])
+    expected = schedule(plan["policies"], plan["scenes"], plan["repeats"], plan["seed"], timer_modes)
     require(plan["runs"] == expected, "wrong plan order, missing or duplicate runs")
 
 
@@ -75,10 +96,11 @@ def validate_metadata(plan, item, meta):
     require(all(meta[k] == v for k, v in item.items()), "run identity mismatch")
     for k in ("phase", "environment", "source_sha256", "filesystem_sha256", "opensbi"):
         require(meta[k] == plan[k], f"wrong {k}")
-    build, boot = commands(item["policy"], plan["observe"])
+    timer_mode = item.get("timer_mode")
+    build, boot = commands(item["policy"], plan["observe"], timer_mode)
     require(meta["build_command"] == build and meta["boot_command"] == boot,
             "wrong build or QEMU command")
-    require(plan["builds"][item["policy"]] == {k: meta[k] for k in
+    require(plan["builds"][build_key(item["policy"], timer_mode)] == {k: meta[k] for k in
             ("kernel_sha256", "build_command", "boot_command")}, "kernel provenance mismatch")
     for k in ("source_sha256", "filesystem_sha256", "serial_sha256", "kernel_sha256"):
         require(re.fullmatch("[0-9a-f]{64}", meta[k]), f"invalid {k}")
@@ -160,13 +182,36 @@ def checkpoints(events, first, end, background):
     return progress
 
 
-def measure(text, scene, policy, directory, observe=True):
+def timer_stats(text, mode, session, hz):
+    lines = [line for line in text.splitlines() if line.startswith("GWTIMER")]
+    if mode is None:
+        require(not lines, "unexpected timer observations")
+        return {}
+    require(len(lines) == 1, "missing/duplicate timer observations")
+    names = ("session", "deadline", "interrupts", "periodic", "budget", "both",
+             "early", "programs", "late_sum")
+    match = re.fullmatch(r"GWTIMER " + " ".join(k + r"=(\d+)" for k in names), lines[0])
+    require(match is not None, "malformed timer observations")
+    sid, enabled, irq, periodic, budget, both, early, programmed, late = map(int, match.groups())
+    require(sid == session and enabled == int(mode == "deadline"), "wrong timer mode/session")
+    require(periodic > 0 and programmed > 0 and both <= min(periodic, budget)
+            and periodic + budget - both + early == irq and (budget or late == 0),
+            "inconsistent supervisor interrupt counters")
+    require(budget > 0 if enabled else budget == early == 0, "budget interrupts disagree with mode")
+    return dict(timer_interrupts=irq, timer_periodic_events=periodic,
+                timer_budget_events=budget, timer_simultaneous_events=both,
+                timer_early_interrupts=early, timer_programs=programmed,
+                timer_budget_lateness_mean_us=(late*1_000_000/hz/budget if budget else None))
+
+
+def measure(text, scene, policy, directory, observe=True, timer_mode=None):
     # Reuse the original independent checksum, lifecycle, overlap and barrier checks.
     base = gateway.analyze(text, scene, directory, policy)
     capture, = trace.read_captures(text)
     status, errors, tl = trace.assess(capture)
     require(status == "complete", str(errors))
     m, events = capture.metadata, capture.events
+    timer = timer_stats(text, timer_mode, m["session"], m["hz"])
     require(m["hz"] == 10_000_000 and m["capacity"] == 8192 and m["first"] == m["session"] == 1,
             "unexpected timebase/session/capacity")
     require(base["history_checksum"] == WORK["checksum"], "history checksum changed")
@@ -296,5 +341,6 @@ def measure(text, scene, policy, directory, observe=True):
                                            for e in events]),
                       ("dispatch_signature", [(s["task"],s["level"],s["stop"]) for s in spans])):
         summary[key] = hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+    summary.update(timer)
     return summary, dict(queries=queries, rounds=rounds, tasks=workers, queues=queues,
                          intervals=spans, coordinator=parts)

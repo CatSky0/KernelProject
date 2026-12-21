@@ -53,6 +53,7 @@ def verify(root, figures, source_dir=None):
     for r in read(processed/"rounds.csv"):
         require(int(r["queries"])==SCENES[r["scene"]][int(r["logical_round"])-1], "wrong arrival pattern")
     if not figures:
+        print(f"Verified {len(runs)} raw boots and full offline replay")
         return
     out=root/"figures"
     index=read_json(out/"manifest.json")

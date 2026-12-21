@@ -355,6 +355,17 @@ impl<T> Mlfq<T> {
         }
     }
 
+    #[cfg(feature = "deadline-preempt")]
+    pub(crate) fn budget_deadline(&self) -> Option<usize> {
+        self.sampled_at.zip(self.running.as_ref())
+            .map(|(sampled, slice)| sampled.saturating_add(slice.remaining))
+    }
+
+    #[cfg(feature = "deadline-preempt")]
+    pub(crate) fn budget_exhausted(&self) -> bool {
+        self.running.as_ref().is_some_and(|slice| slice.remaining == 0)
+    }
+
     #[cfg(feature = "mlfq-accounting-test")]
     pub(crate) fn begin_experiment(&mut self, owner: usize) -> bool {
         if self.experiment.is_some() {

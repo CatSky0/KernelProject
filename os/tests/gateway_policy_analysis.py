@@ -17,6 +17,23 @@ PILOT = None
 
 
 class PolicyTests(unittest.TestCase):
+    def test_timer_modes_in_balanced_blocks(self):
+        rows = gp.schedule(gp.RUNTIME, gp.SCENES, 10, 202612, gp.TIMER_MODES)
+        self.assertEqual(len({r["id"] for r in rows}), 80)
+        for i in range(10):
+            self.assertEqual({(r["scene"], r["policy"], r["timer_mode"]) for r in rows[i*8:i*8+8]},
+                             {(s, p, t) for s in gp.SCENES for p in gp.RUNTIME for t in gp.TIMER_MODES})
+
+    def test_timer_telemetry_and_simultaneous_events(self):
+        line = ("GWTIMER session=1 deadline=1 interrupts=12 periodic=8 budget=5 "
+                "both=1 early=0 programs=17 late_sum=50")
+        data = gp.timer_stats(line, "deadline", 1, 10_000_000)
+        self.assertEqual(data["timer_budget_lateness_mean_us"], 1)
+        self.assertEqual(data["timer_simultaneous_events"], 1)
+        for wrong in (line.replace("both=1", "both=0"), line.replace("deadline=1", "deadline=0")):
+            with self.assertRaises(ValueError):
+                gp.timer_stats(wrong, "deadline", 1, 10_000_000)
+
     def test_strict_source_and_workload_checks(self):
         verifier = load_neighbor("verify-gateway-policies")
         with tempfile.TemporaryDirectory() as temp:
@@ -127,9 +144,11 @@ class RealSerial(unittest.TestCase):
             self.assertNotEqual(bad,text,before)
             with self.subTest(pattern=before),tempfile.TemporaryDirectory() as d:
                 with self.assertRaises((ValueError,KeyError)):
-                    gp.measure(bad,scene,self.item["policy"],Path(d))
+                    gp.measure(bad,scene,self.item["policy"],Path(d),
+                               timer_mode=self.item.get("timer_mode"))
         with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
-            gp.measure(text,"normal" if scene=="burst" else "burst",self.item["policy"],Path(d))
+            gp.measure(text,"normal" if scene=="burst" else "burst",self.item["policy"],Path(d),
+                       timer_mode=self.item.get("timer_mode"))
 
 
 if __name__=="__main__":

@@ -1,4 +1,14 @@
-# KernelProject v0.12.1 · Unified Gateway Scheduler Evaluation
+# KernelProject v0.13.0 · 预算到期抢占
+
+v0.13.0 为累计运行时间策略新增可选的预算到期抢占。参见[本版实验报告和启动方式](docs/v013-deadline-preemption.md)。
+
+```bash
+bash run-demo.sh
+make demo DEMO_SCHED=mlfq-aging DEADLINE_PREEMPT=1
+bash os/scripts/test-v013.sh "$(mktemp -d)" full
+```
+
+前两个命令用于启动 v0.13.0。第三个命令执行历史回归、定时器测试、快速试跑和正式对照。下文保留 v0.12 的版本说明和历史数据口径。
 
 v0.12.1 修复 KTRACE 会话所有者退出后的清理，增加实验源码严格校验，并统一从当前源码启动演示。Windows 在解压目录中双击 `start-demo.cmd`，WSL2/Linux 在同一目录运行 `bash run-demo.sh`。看到 `kp[/] >>` 后输入 `info` 查看内核版本，输入 `sched` 查看当前策略。
 

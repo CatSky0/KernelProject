@@ -166,6 +166,19 @@ pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
             #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
             let overruns = capture.restore_overruns().expect("active capture owns its snapshot");
             let capture = buffer.capture.as_ref().unwrap();
+            #[cfg(feature = "deadline-metrics")]
+            {
+                let mut counts = crate::timer::statistics();
+                for (total, start) in counts.iter_mut().zip(capture.timer_start) {
+                    *total -= start;
+                }
+                let [interrupts, periodic, budget, both, early, programs, late_sum] = counts;
+                println!(
+                    "GWTIMER session={} deadline={} interrupts={} periodic={} budget={} both={} early={} programs={} late_sum={}",
+                    capture.session, usize::from(cfg!(feature = "deadline-preempt")),
+                    interrupts, periodic, budget, both, early, programs, late_sum,
+                );
+            }
             // Separate records outside the frozen KTRACE v1 stream.
             #[cfg(feature = "gateway-stats")]
             println!(

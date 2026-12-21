@@ -61,6 +61,28 @@ SCHED_FLAGS += --features gateway-stats
 GATEWAY_SUFFIX := -gateway
 endif
 KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)$(BENCH_SUFFIX)$(WAIT_WAKE_SUFFIX)$(GATEWAY_SUFFIX)$(TARGET_SUFFIX)
+DEADLINE_PREEMPT ?= 0
+DEADLINE_METRICS ?= 0
+ifneq ($(DEADLINE_PREEMPT),0)
+ifneq ($(DEADLINE_PREEMPT),1)
+$(error DEADLINE_PREEMPT must be 0 or 1)
+endif
+ifeq ($(filter $(SCHED),mlfq-runtime mlfq-aging),)
+$(error DEADLINE_PREEMPT=1 requires SCHED=mlfq-runtime or mlfq-aging)
+endif
+SCHED_FLAGS += --features deadline-preempt
+KERNEL_TARGET_DIR := $(KERNEL_TARGET_DIR)-deadline
+endif
+ifneq ($(DEADLINE_METRICS),0)
+ifneq ($(DEADLINE_METRICS),1)
+$(error DEADLINE_METRICS must be 0 or 1)
+endif
+ifneq ($(GATEWAY_STATS),1)
+$(error DEADLINE_METRICS=1 requires TRACE=1 and GATEWAY_STATS=1)
+endif
+SCHED_FLAGS += --features deadline-metrics
+KERNEL_TARGET_DIR := $(KERNEL_TARGET_DIR)-timer-stats
+endif
 KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
 INIT ?= initproc
 FS_IMG := ../user/target/$(TARGET)/release/$(INIT).img

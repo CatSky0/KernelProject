@@ -14,8 +14,8 @@ import sys
 import time
 
 from benchmark_common import load_neighbor, read_json, sha256, source_hash, write_json
-from gateway_policy import (IMAGE, POLICIES, SCENES, VERSION, WORK, commands, require,
-                            schedule, validate_plan)
+from gateway_policy import (IMAGE, POLICIES, RUNTIME, SCENES, TIMER_MODES, VERSION, WORK,
+                            build_key, commands, require, schedule, validate_plan)
 
 runner = load_neighbor("run-baseline")
 tools = load_neighbor("run-benchmarks")
@@ -37,19 +37,20 @@ def environment():
                 workload_sha256=sha256(ROOT/"user/src/gateway.rs"))
 
 
-def build_matrix(out, policies, observe):
+def build_matrix(out, policies, observe, timer_modes=None):
     (out/"build").mkdir()
     image = tools.file_system(out)
     builds = {}
-    for p in policies:
-        cmd, expected = commands(p, observe)
-        with (out/"build"/(p+".log")).open("wb") as log:
+    for p, timer in ((p, t) for p in policies for t in (timer_modes or [None])):
+        cmd, expected = commands(p, observe, timer)
+        key = build_key(p, timer)
+        with (out/"build"/(key+".log")).open("wb") as log:
             subprocess.run(cmd, cwd=OS, stdout=log, stderr=subprocess.STDOUT, check=True)
         actual = shlex.split(subprocess.check_output(
             ["make", "--no-print-directory", "-n", "boot", *cmd[3:]], cwd=OS, text=True))
         require(expected == actual, f"unexpected QEMU arguments: {actual}")
         elf = OS / actual[actual.index("-kernel")+1]
-        builds[p] = dict(build_command=cmd, boot_command=actual, kernel_sha256=sha256(elf))
+        builds[key] = dict(build_command=cmd, boot_command=actual, kernel_sha256=sha256(elf))
     require(len({b["kernel_sha256"] for b in builds.values()}) == len(builds),
             "different policies produced the same kernel")
     return image, builds
@@ -58,7 +59,7 @@ def build_matrix(out, policies, observe):
 def boot(out, plan, item, timeout):
     folder = out/"raw"/item["id"]
     log = folder/"serial.log"
-    build = plan["builds"][item["policy"]]
+    build = plan["builds"][build_key(item["policy"], item.get("timer_mode"))]
     meta = {**item, **build, **{key: plan[key] for key in (
         "source_sha256", "environment", "phase", "filesystem_sha256")}}
     meta.update(status="running", started_utc=datetime.now(timezone.utc).isoformat())
@@ -85,7 +86,7 @@ def boot(out, plan, item, timeout):
 
 def collect(out, common, phase, count, args, pilot=None):
     out.mkdir(parents=True, exist_ok=True)
-    rows = schedule(args.policy, args.scenario, count, args.seed)
+    rows = schedule(args.policy, args.scenario, count, args.seed, common.get("timer_modes"))
     plan = dict(**common, phase=phase, repeats=count, runs=rows, pilot=pilot)
     validate_plan(plan)
     write_json(out/"plan.json", plan)
@@ -110,16 +111,20 @@ def run(args):
     require(not out.is_relative_to(OS) and not out.is_relative_to(ROOT/"user"),
             "keep logs outside source subprojects")
     for key in ("MAKEFLAGS", "MFLAGS", "GATEWAY_STATS", "WAIT_WAKE_PRIORITY", "WAIT_WAKE_Q0_DEMOTION",
+                "DEADLINE_PREEMPT", "DEADLINE_METRICS",
                 "TARGET_SUFFIX", "INIT", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET"):
         os.environ.pop(key, None)
     snapshot = source_hash(ROOT)
     env = environment()
     write_json(out/"environment.json", env)
-    image, builds = build_matrix(out, args.policy, not args.control)
+    timer_modes = list(TIMER_MODES) if args.deadline_compare else None
+    image, builds = build_matrix(out, args.policy, not args.control, timer_modes)
     common = dict(version=VERSION, source_sha256=snapshot, environment=env, filesystem_sha256=image,
                   builds=builds, observe=not args.control, workload=WORK, policies=args.policy,
                   scenes=args.scenario, jobs=args.jobs, seed=args.seed,
                   fs_command=["make","--no-print-directory","fs-img"])
+    if timer_modes is not None:
+        common["timer_modes"] = timer_modes
     if args.quick or args.control:
         collect(out, common, "control" if args.control else "quick", 1, args)
     else:
@@ -153,12 +158,18 @@ if __name__ == "__main__":
     group.add_argument("--control", action="store_true", help="one uninstrumented KTRACE block")
     group.add_argument("--runs", type=int, default=10, help="formal blocks after a validated pilot")
     ap.add_argument("--pilot", type=Path, help="existing identical quick directory, revalidated read-only")
-    ap.add_argument("--policy", choices=POLICIES, nargs="+", default=list(POLICIES))
+    ap.add_argument("--deadline-compare", action="store_true",
+                    help="pair periodic and deadline timing using the two runtime policies")
+    ap.add_argument("--policy", choices=POLICIES, nargs="+")
     ap.add_argument("--scenario", choices=SCENES, nargs="+", default=list(SCENES))
     ap.add_argument("--seed", type=int, default=202612)
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--timeout", type=int, default=60)
     args = ap.parse_args()
+    if args.policy is None:
+        args.policy = list(RUNTIME if args.deadline_compare else POLICIES)
+    if args.deadline_compare and (args.control or not set(args.policy) <= set(RUNTIME)):
+        ap.error("deadline comparison requires runtime/aging and observations")
     if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
         ap.error("choose a new, empty output directory")
     if min(args.jobs,args.runs,args.timeout)<1 or args.pilot and (args.quick or args.control):

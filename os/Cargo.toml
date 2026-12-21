@@ -1,6 +1,6 @@
 [package]
 name = "os"
-version = "0.12.1"
+version = "0.13.0"
 authors = ["Yifan Wu <shinbokuow@163.com>"]
 edition = "2024"
 
@@ -8,6 +8,8 @@ edition = "2024"
 default = []
 trace = []
 gateway-stats = ["trace"]
+deadline-preempt = ["mlfq-runtime"]
+deadline-metrics = ["gateway-stats"]
 benchmark = []
 mlfq = []
 mlfq-test = ["mlfq"]

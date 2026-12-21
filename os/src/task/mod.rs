@@ -62,8 +62,21 @@ pub(crate) fn poll_current_and_run_next() {
 }
 
 /// Charge a tick and requeue the current task if the policy requests it.
+#[cfg(not(feature = "deadline-preempt"))]
 pub(crate) fn on_timer_tick() {
     if manager::on_timer_tick() {
+        return_current_to_ready_queue(ReadyReason::Preempted, false);
+    }
+}
+
+#[cfg(feature = "deadline-preempt")]
+pub(crate) fn budget_deadline() -> Option<usize> {
+    manager::SCHEDULER.exclusive_access().budget_deadline()
+}
+
+#[cfg(feature = "deadline-preempt")]
+pub(crate) fn on_deadline_timer(now: usize, periodic: bool) {
+    if manager::on_deadline_timer(now, periodic) {
         return_current_to_ready_queue(ReadyReason::Preempted, false);
     }
 }

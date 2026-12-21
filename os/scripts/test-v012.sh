@@ -38,4 +38,4 @@ else
     step charts plot "$out/quick"
     step replay verify "$out/quick" --figures --source-dir .
 fi
-echo "Verified v0.12.1 ($stage) in $out"
+echo "Verified legacy and gateway regression ($stage) in $out"

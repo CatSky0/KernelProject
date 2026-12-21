@@ -59,7 +59,7 @@ def analyze(root):
             text = serial(log.read_bytes(), meta, plan["observe"], plan["version"])
             require(plan["opensbi"] in text.splitlines(), "firmware mismatch")
             result, details = measure(text, item["scene"], item["policy"],
-                                      processed/"runs"/rid, plan["observe"])
+                                      processed/"runs"/rid, plan["observe"], item.get("timer_mode"))
             for tab, values in details.items():
                 tables[tab].extend({**item, **value} for value in values)
             row.update(**result, serial_sha256=meta["serial_sha256"], status="success")
@@ -68,7 +68,7 @@ def analyze(root):
             failures.append(row)
         runs.append(row)
     good = [r for r in runs if r["status"] == "success"]
-    dims = ("scene", "policy")
+    dims = ("scene", "policy", "timer_mode") if "timer_modes" in plan else ("scene", "policy")
     counts, stats = summarize(good, dims)
     _, by_round = summarize(tables["rounds"], (*dims, "logical_round"))
     write_csv(processed/"runs.csv", runs)
@@ -77,10 +77,10 @@ def analyze(root):
     write_csv(processed/"round-summary.csv", by_round, ("scene", "policy", "logical_round", "metric"))
     for key in ("tasks", "queries", "intervals", "coordinator", "rounds", "queues"):
         write_csv(processed/(key+".csv"), tables[key], ("id", "scene", "policy", "repeat"))
-    for scene in plan["scenes"]:
-        for p in plan["policies"]:
-            if not any(r["policy"] == p and r["scene"] == scene for r in counts):
-                counts.append(dict(scene=scene, policy=p, boots=0))
+    for item in plan["runs"][:len(plan["runs"])//plan["repeats"]]:
+        identity = {k: item[k] for k in dims}
+        if not any(all(r[k] == v for k, v in identity.items()) for r in counts):
+            counts.append(dict(**identity, boots=0))
     for c in counts:
         c.update(planned=plan["repeats"], failed=plan["repeats"]-c["boots"])
     write_csv(processed/"counts.csv", counts)

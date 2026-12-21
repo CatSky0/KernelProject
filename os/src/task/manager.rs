@@ -124,6 +124,7 @@ pub fn fetch_task() -> Option<Arc<TaskControlBlock>> {
     SCHEDULER.exclusive_access().dequeue(now)
 }
 
+#[cfg(not(feature = "deadline-preempt"))]
 pub(super) fn on_timer_tick() -> bool {
     let mut scheduler = SCHEDULER.exclusive_access();
     let now = if cfg!(any(
@@ -137,6 +138,17 @@ pub(super) fn on_timer_tick() -> bool {
     #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
     scheduler.account_running(now);
     scheduler.on_timer_tick(now)
+}
+
+#[cfg(feature = "deadline-preempt")]
+pub(super) fn on_deadline_timer(now: usize, periodic: bool) -> bool {
+    let mut scheduler = SCHEDULER.exclusive_access();
+    scheduler.account_running(now);
+    if periodic {
+        scheduler.on_timer_tick(now)
+    } else {
+        scheduler.budget_exhausted()
+    }
 }
 
 pub(super) fn on_block(_task: &TaskControlBlock, _target: isize) -> BlockedSlice {
