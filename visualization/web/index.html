@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KernelProject | 内核观测</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">K</span><span>KernelProject</span></div>
+    <nav aria-label="展示模块">
+      <button data-page="overview">系统总览</button>
+      <button data-page="schedule" aria-current="page">调度时间线</button>
+      <button data-page="lifecycle">进程生命周期</button>
+      <button data-page="gateway">网关协作</button>
+      <button data-page="performance">性能评估</button>
+    </nav>
+    <span class="mode">真实内核日志回放</span>
+  </header>
+  <main>
+    <div class="intro">
+      <div><p class="eyebrow">山东大学 · 果酱蘸生姜队</p><h1 id="title">调度时间线</h1></div>
+      <small class="version">v1.0.0 候选版</small>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <section class="panel controls" id="controls" aria-label="回放控制">
+      <div class="fields">
+        <label>回放记录<select id="sample"></select></label>
+        <label>捕获会话<select id="capture"></select></label>
+        <label>聚焦任务<select id="task"></select></label>
+        <label class="import">导入 JSON<input id="import" type="file" accept=".json,application/json"></label>
+      </div>
+      <div class="transport">
+        <button class="primary" id="play">播放</button>
+        <button id="step">单步 →</button>
+        <button id="reset">重置</button>
+        <label class="speed">速度 <select id="speed">
+          <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+        </select></label>
+        <input id="position" type="range" min="0" max="0" step="1" aria-label="事件位置">
+        <output id="counter"></output>
+      </div>
+      <p id="source" class="source"></p>
+    </section>
+    <section data-panel="overview" hidden>
+      <div id="facts" class="facts"></div>
+      <article class="panel"><h2>内核资源快照</h2><div id="resources"></div></article>
+      <article class="panel"><h2>系统架构</h2>
+        <div class="modules">
+          <div><h3>差异化进程调度</h3><p>RR、三级 MLFQ、累计记账、Aging 和预算到期抢占。</p></div>
+          <div><h3>事件驱动的阻塞与唤醒</h3><p>子进程等待、绝对定时休眠、管道阻塞等待及 WFI 空闲等待。</p></div>
+          <div><h3>进程协作与资源管理</h3><p>两级管道、描述符生命周期、进程回收和 Sv39 虚拟内存。</p></div>
+          <div><h3>内核可观察性与教学验证</h3><p>Shell 和 KTRACE → QEMU 串口 → Python 校验 → 浏览器回放。</p></div>
+        </div>
+      </article>
+    </section>
+    <section data-panel="schedule">
+      <div id="facts-schedule" class="facts"></div>
+      <div class="schedule-grid">
+        <article class="panel"><h2>任务状态时间线</h2>
+          <div class="legend"><span class="running">运行</span><span class="ready">就绪</span><span class="waiting">阻塞</span><span>空白 · 未观测</span></div>
+          <div class="timeline"><canvas id="timeline" aria-label="已观测到的运行、就绪和阻塞区间"></canvas></div>
+          <p class="note">横轴为 QEMU 虚拟毫秒。移动进度条查看对应事件。</p>
+        </article>
+        <article class="panel"><h2>就绪队列</h2><div id="queues"></div>
+          <p class="note">队列显示捕获范围内的成员，顺序和范围外任务未知。</p>
+          <h3>当前事件</h3><p id="current-event"></p>
+          <p class="note" id="budget"></p>
+        </article>
+      </div>
+    </section>
+    <section data-panel="lifecycle" hidden>
+      <article class="panel"><h2>任务事件记录</h2>
+        <p class="note">任务编号标识一个生命周期。PID 会在回收后复用。选择任务可查看已记录的创建、执行、阻塞、唤醒、退出和回收。</p>
+        <div class="table-wrap"><table><thead><tr><th>事件序号</th><th>时间 (ms)</th><th>任务 / PID</th><th>事件</th><th>说明</th></tr></thead><tbody id="events"></tbody></table></div>
+        <p id="event-count" class="note"></p>
+      </article>
+    </section>
+    <section data-panel="gateway" hidden>
+      <article class="panel"><h2>模拟边缘监测与数据处理网关</h2>
+        <p class="note">QEMU 中的受控混合负载。两条匿名管道传输程序生成的数据记录。</p>
+        <div id="pipeline"></div>
+        <p id="workload-progress"></p>
+        <p class="note">管道占用仅从已捕获的创建与传输事件复算。导入的日志需要带网关标记才能解释任务角色。</p>
+      </article>
+    </section>
+    <section data-panel="performance" hidden>
+      <div id="charts" class="charts"></div>
+    </section>
+  </main>
+</body>
+</html>

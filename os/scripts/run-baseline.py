@@ -31,6 +31,8 @@ PROGRAMS = {
     "zombie_probe": b"[zombie-probe] before=",
     "trace_mem_probe": b"[trace-mem-probe] ALL PASSED",
     "ipc_demo": b"[ipc-demo] ALL PASSED",
+    "gateway_demo_normal": b"[gateway-demo] records=24 queries=8 ALL PASSED",
+    "gateway_demo_burst": b"[gateway-demo] records=24 queries=8 ALL PASSED",
     "gateway_ipc_normal": b"[gateway-ipc] records=24 bytes=64 ALL PASSED",
     "gateway_ipc_burst": b"[gateway-ipc] records=24 bytes=64 ALL PASSED",
     "gateway_ipc_normal_poll": b"[gateway-ipc] records=24 bytes=64 ALL PASSED",

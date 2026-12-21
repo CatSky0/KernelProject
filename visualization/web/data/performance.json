@@ -1,0 +1,258 @@
+[
+  {
+    "group": "调度策略",
+    "title": "前台查询完成延迟 P95",
+    "workload": "网关 Burst",
+    "unit": "ms",
+    "metric": "return_p95_ms",
+    "source": "KernelProject-v0.12.1-results.zip / KernelProject-v0.12.1-results/formal/processed/summary.csv",
+    "limit": "每次开机先计算 P95，再取各轮中位数。QEMU 虚拟时间。",
+    "bars": [
+      {
+        "label": "mlfq",
+        "value": 12.230274999999999,
+        "n": 10
+      },
+      {
+        "label": "mlfq-aging",
+        "value": 189.54951,
+        "n": 10
+      },
+      {
+        "label": "mlfq-runtime",
+        "value": 189.48425500000002,
+        "n": 10
+      },
+      {
+        "label": "rr",
+        "value": 119.5587,
+        "n": 10
+      }
+    ]
+  },
+  {
+    "group": "调度策略",
+    "title": "后台最长 READY 等待",
+    "workload": "网关 Burst",
+    "unit": "ms",
+    "metric": "bg_max_wait_ms",
+    "source": "KernelProject-v0.12.1-results.zip / KernelProject-v0.12.1-results/formal/processed/summary.csv",
+    "limit": "同批四策略；等待时间从 READY 到派发。",
+    "bars": [
+      {
+        "label": "mlfq",
+        "value": 220.072,
+        "n": 10
+      },
+      {
+        "label": "mlfq-aging",
+        "value": 210.0179,
+        "n": 10
+      },
+      {
+        "label": "mlfq-runtime",
+        "value": 270.4272,
+        "n": 10
+      },
+      {
+        "label": "rr",
+        "value": 59.1295,
+        "n": 10
+      }
+    ]
+  },
+  {
+    "group": "时间管理",
+    "title": "配额超期最大值",
+    "workload": "网关 Burst · MLFQ-Aging",
+    "unit": "µs",
+    "metric": "overrun_max_us",
+    "source": "KernelProject-v0.13.0-results.zip / KernelProject-v0.13.0-results/formal/deadline-report/summary.csv",
+    "limit": "每种模式是各轮最大值的中位数，n 表示配对轮数。虚拟时间。",
+    "bars": [
+      {
+        "label": "periodic",
+        "value": 9993.1,
+        "n": 10
+      },
+      {
+        "label": "deadline",
+        "value": 574.5,
+        "n": 10
+      }
+    ]
+  },
+  {
+    "group": "等待机制",
+    "title": "等待阶段 CPU 时间",
+    "workload": "周期负载 B · Aging · deadline",
+    "unit": "µs",
+    "metric": "wait_cpu_us",
+    "source": "KernelProject-v0.14.0-results.zip / KernelProject-v0.14.0-results/formal/processed/summary.csv",
+    "limit": "只对比同一计时模式的轮询与阻塞，每配置五次。",
+    "bars": [
+      {
+        "label": "block",
+        "value": 188.5,
+        "n": 5
+      },
+      {
+        "label": "poll",
+        "value": 32018.9,
+        "n": 5
+      }
+    ]
+  },
+  {
+    "group": "IPC 协作",
+    "title": "I/O 窗口任务 CPU 时间",
+    "workload": "网关 normal · Aging · 周期时钟",
+    "unit": "ms",
+    "metric": "io_window_cpu_us",
+    "source": "KernelProject-v0.15.0-results.zip / KernelProject-v0.15.0-results/formal/processed/summary.csv",
+    "limit": "同批 24 条记录，组值为五轮中位数，固定指令计时的路径存在重复。",
+    "bars": [
+      {
+        "label": "blocking",
+        "value": 1.9439000000000002,
+        "n": 5
+      },
+      {
+        "label": "polling",
+        "value": 43.0875,
+        "n": 5
+      }
+    ]
+  },
+  {
+    "group": "IPC 协作",
+    "title": "I/O 窗口任务 CPU 时间",
+    "workload": "网关 burst · Aging · 周期时钟",
+    "unit": "ms",
+    "metric": "io_window_cpu_us",
+    "source": "KernelProject-v0.15.0-results.zip / KernelProject-v0.15.0-results/formal/processed/summary.csv",
+    "limit": "同批 24 条记录，组值为五轮中位数，固定指令计时的路径存在重复。",
+    "bars": [
+      {
+        "label": "blocking",
+        "value": 1.9061,
+        "n": 5
+      },
+      {
+        "label": "polling",
+        "value": 40.9297,
+        "n": 5
+      }
+    ]
+  },
+  {
+    "group": "IPC 协作",
+    "title": "记录生成至结果 P95",
+    "workload": "网关 normal · Aging · 周期时钟",
+    "unit": "ms",
+    "metric": "latency_p95_us",
+    "source": "KernelProject-v0.15.0-results.zip / KernelProject-v0.15.0-results/formal/processed/summary.csv",
+    "limit": "同批 24 条记录，组值为五轮中位数，固定指令计时的路径存在重复。",
+    "bars": [
+      {
+        "label": "blocking",
+        "value": 218.64882999999995,
+        "n": 5
+      },
+      {
+        "label": "polling",
+        "value": 190.791035,
+        "n": 5
+      }
+    ]
+  },
+  {
+    "group": "IPC 协作",
+    "title": "记录生成至结果 P95",
+    "workload": "网关 burst · Aging · 周期时钟",
+    "unit": "ms",
+    "metric": "latency_p95_us",
+    "source": "KernelProject-v0.15.0-results.zip / KernelProject-v0.15.0-results/formal/processed/summary.csv",
+    "limit": "同批 24 条记录，组值为五轮中位数，固定指令计时的路径存在重复。",
+    "bars": [
+      {
+        "label": "blocking",
+        "value": 240.8536,
+        "n": 5
+      },
+      {
+        "label": "polling",
+        "value": 280.02346500000004,
+        "n": 5
+      }
+    ]
+  },
+  {
+    "group": "IPC 协作",
+    "title": "整批吞吐量",
+    "workload": "网关 normal · Aging · 周期时钟",
+    "unit": "条/s",
+    "metric": "records_per_s",
+    "source": "KernelProject-v0.15.0-results.zip / KernelProject-v0.15.0-results/formal/processed/summary.csv",
+    "limit": "同批 24 条记录，组值为五轮中位数，固定指令计时的路径存在重复。",
+    "bars": [
+      {
+        "label": "blocking",
+        "value": 28.859296619578316,
+        "n": 5
+      },
+      {
+        "label": "polling",
+        "value": 26.940417226241582,
+        "n": 5
+      }
+    ]
+  },
+  {
+    "group": "IPC 协作",
+    "title": "整批吞吐量",
+    "workload": "网关 burst · Aging · 周期时钟",
+    "unit": "条/s",
+    "metric": "records_per_s",
+    "source": "KernelProject-v0.15.0-results.zip / KernelProject-v0.15.0-results/formal/processed/summary.csv",
+    "limit": "同批 24 条记录，组值为五轮中位数，固定指令计时的路径存在重复。",
+    "bars": [
+      {
+        "label": "blocking",
+        "value": 28.86822138076703,
+        "n": 5
+      },
+      {
+        "label": "polling",
+        "value": 27.036943617721047,
+        "n": 5
+      }
+    ]
+  },
+  {
+    "group": "资源开销",
+    "title": "启动空闲页框",
+    "workload": "Aging · 预算到期 · 启动快照",
+    "unit": "页",
+    "metric": "frames_free",
+    "source": "KernelProject-v0.15.0-results.zip / KernelProject-v0.15.0-results/memory/boot-profiles.csv",
+    "limit": "4 KiB 一页。每种构建导出一行来宾快照；该指标未发布独立重复次数。",
+    "bars": [
+      {
+        "label": "off",
+        "value": 31540.0,
+        "n": null
+      },
+      {
+        "label": "compact",
+        "value": 31154.0,
+        "n": null
+      },
+      {
+        "label": "wide",
+        "value": 31027.0,
+        "n": null
+      }
+    ]
+  }
+]

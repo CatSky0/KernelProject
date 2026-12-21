@@ -79,8 +79,12 @@ RC2 由 OpenAI Codex 根据团队提供的 ChatGPT 审查文字独立复现并�
 
 ## 外部依赖
 
-`virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[virtio-drivers 的许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)
+`virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[随包许可证](licenses/virtio-drivers-MIT.txt) · [上游许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)
 
 其他 Rust 依赖的解析版本和取包来源见各子工程的 `Cargo.toml` 与 `Cargo.lock`，许可声明随各自上游包发布。QEMU 用于宿主机启动验证。
 
 本文新增和改写的说明采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。
+
+## v1.0.0 交付整合
+
+候选版从正式 v0.15.1 提交 `b6857e0a577d2498d10235d466eb18b7ca5e9ba2` 开始。沿用其许可和上游归属。新增带查询的综合负载、回放工具、证据索引和交付文档由 OpenAI Codex 根据团队提供的交付要求协助完成。教学回放直接使用已有 KTRACE 校验器与 QEMU 实测数据。本次新增 Web 代码采用浏览器原生 API，Python 启动器使用标准库。新增源码沿用 GPL-3.0，新增设计说明采用 CC BY-SA 4.0。

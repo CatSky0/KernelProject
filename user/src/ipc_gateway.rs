@@ -133,7 +133,24 @@ fn wait(pid: isize) -> i32 {
     code
 }
 
-fn coordinate(burst: bool, polling: bool) -> i32 {
+const QUERIES: usize = 8;
+
+fn query(origin: usize, burst: bool) -> i32 {
+    mark(47, 0);
+    for id in 0..QUERIES {
+        let offset = if burst { (id / 4) * 168_000 } else { id * 56_000 };
+        assert_eq!(sleep_until_us(origin + offset), 0);
+        mark(48, id);
+        // A short query scans one deterministic sensor record.
+        let sum = make_record(id).into_iter().fold(0usize, |sum, byte| sum + byte as usize);
+        let expected = (0..SIZE).map(|i| (29 * id + 7 * i) % 256).sum::<usize>();
+        assert_eq!(sum, expected);
+        mark(49, id);
+    }
+    0
+}
+
+fn coordinate(burst: bool, polling: bool, with_queries: bool) -> i32 {
     let origin = clock_us()+40_000;
     mark(30,origin);
     let mut a=[0;2];
@@ -158,6 +175,14 @@ fn coordinate(burst: bool, polling: bool) -> i32 {
     }
     for fd in a.into_iter().chain(b) { assert_eq!(close(fd),0); }
 
+    let query_pid = if with_queries {
+        let pid = fork();
+        assert!(pid >= 0);
+        if pid == 0 { exit(query(origin, burst)); }
+        Some(pid)
+    } else {
+        None
+    };
     let mut bg=[0;BACKGROUND];
     for (index,pid) in bg.iter_mut().enumerate() {
         *pid=fork();
@@ -165,6 +190,9 @@ fn coordinate(burst: bool, polling: bool) -> i32 {
         if *pid==0 { exit(background(index)); }
     }
     for pid in pids { assert_eq!(wait(pid),0); }
+    if let Some(pid) = query_pid {
+        assert_eq!(wait(pid), 0);
+    }
     for (index,pid) in bg.into_iter().enumerate() {
         let checksum=(0..RECORDS).fold(0u32,|sum,i|sum.wrapping_add(
             ((index+1)*(i+17)+BG_PASSES*(2*i+1)) as u32));
@@ -176,15 +204,27 @@ fn coordinate(burst: bool, polling: bool) -> i32 {
 
 /// Runs a fixed pipeline and emits buffered trace only after all workers exit.
 pub fn run(burst: bool, polling: bool) -> i32 {
+    run_pipeline(burst, polling, false)
+}
+
+pub fn run_demo(burst: bool) -> i32 {
+    run_pipeline(burst, false, true)
+}
+
+fn run_pipeline(burst: bool, polling: bool, with_queries: bool) -> i32 {
     print!("[ipc-resources-before] {}",snapshot(inspect_abi::RESOURCES).unwrap());
     assert_eq!(trace_control(0,32768),0,"IPC study needs TRACE=1");
     let pid=fork();
     assert!(pid>=0);
-    if pid==0 { exit(coordinate(burst,polling)); }
+    if pid==0 { exit(coordinate(burst, polling, with_queries)); }
     assert_eq!(wait(pid),0);
     assert_eq!(trace_control(2,0),0);
     assert_eq!(trace_control(3,0),0);
     print!("[ipc-resources-after] {}",snapshot(inspect_abi::RESOURCES).unwrap());
-    println!("[gateway-ipc] records=24 bytes=64 ALL PASSED");
+    if with_queries {
+        println!("[gateway-demo] records=24 queries={} ALL PASSED", QUERIES);
+    } else {
+        println!("[gateway-ipc] records=24 bytes=64 ALL PASSED");
+    }
     0
 }

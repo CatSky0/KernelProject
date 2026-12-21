@@ -2,3 +2,8 @@ target/
 demo-bin/
 *.img
 *.log
+__pycache__/
+.venv/
+node_modules/
+/artifacts/
+/easy-fs/Cargo.lock
