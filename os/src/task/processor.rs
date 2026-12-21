@@ -78,6 +78,9 @@ pub fn run_tasks() {
             }
             #[cfg(feature = "benchmark")]
             crate::benchmark::finish_segment();
+        } else {
+            drop(processor);
+            crate::timer::idle_wait();
         }
     }
 }

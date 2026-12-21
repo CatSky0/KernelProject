@@ -172,11 +172,16 @@ pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
                 for (total, start) in counts.iter_mut().zip(capture.timer_start) {
                     *total -= start;
                 }
-                let [interrupts, periodic, budget, both, early, programs, late_sum] = counts;
+                let [interrupts, periodic, budget, both, early, programs, late_sum,
+                     sleep, sleep_only, triple, idle, idle_ticks, idle_fires] = counts;
                 println!(
                     "GWTIMER session={} deadline={} interrupts={} periodic={} budget={} both={} early={} programs={} late_sum={}",
                     capture.session, usize::from(cfg!(feature = "deadline-preempt")),
                     interrupts, periodic, budget, both, early, programs, late_sum,
+                );
+                println!(
+                    "GWSLEEP session={} sleep={} sleep_only={} triple={} idle={} idle_ticks={} idle_fires={}",
+                    capture.session, sleep, sleep_only, triple, idle, idle_ticks, idle_fires,
                 );
             }
             // Separate records outside the frozen KTRACE v1 stream.
@@ -195,7 +200,8 @@ pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
                 println!("GWEXCESS q={} n={} sum={} max={}", q, n, sum, peak);
             }
             println!(
-                "KTRACE BEGIN v=1 session={} owner={} policy={} hz={} start={} end={} capacity={} first={} stored={} dropped={}",
+                "KTRACE BEGIN v={} session={} owner={} policy={} hz={} start={} end={} capacity={} first={} stored={} dropped={}",
+                if capture.sleep_events { 2 } else { 1 },
                 capture.session,
                 capture.owner,
                 crate::task::SCHEDULER_NAME,

@@ -9,6 +9,10 @@ pub fn clock_us() -> usize {
     syscall(abi::TIME_US, [0; 3]) as usize
 }
 
+pub fn sys_sleep(operation: usize, value: usize) -> isize {
+    syscall(abi::SLEEP, [operation, value, 0])
+}
+
 /// Path must be NUL terminated, as for open().
 pub fn file_size(path: &str) -> isize {
     syscall(abi::FILE_SIZE, [path.as_ptr() as usize, 0, 0])

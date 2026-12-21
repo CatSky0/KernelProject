@@ -28,6 +28,9 @@ struct Counts {
     poll: usize,
     block: usize,
     wake: usize,
+    sleep_block: usize,
+    sleep_wake: usize,
+    sleep_poll_yield: usize,
 }
 
 lazy_static::lazy_static! {
@@ -66,6 +69,22 @@ pub(super) fn woken() {
 
 pub(crate) fn micros(ticks: usize) -> usize {
     ((ticks as u128 * 1_000_000) / clock_freq() as u128) as usize
+}
+
+pub(super) fn sleep_blocked() {
+    COUNTS.exclusive_access().sleep_block += 1;
+}
+
+pub(super) fn sleep_woken() {
+    COUNTS.exclusive_access().sleep_wake += 1;
+}
+
+pub(crate) fn sleep_poll_yield() {
+    COUNTS.exclusive_access().sleep_poll_yield += 1;
+}
+
+fn timer_mode() -> &'static str {
+    if cfg!(feature = "deadline-preempt") { "deadline-preempt" } else { "periodic" }
 }
 
 // The run maximum cannot be recovered by subtracting two lifetime maxima.
@@ -157,7 +176,8 @@ fn info(out: &mut Output) -> fmt::Result {
         timer::TICKS_PER_SEC,
         cfg!(feature = "trace"),
         cfg!(feature = "benchmark")
-    )
+    )?;
+    writeln!(out, "timer_mode={}   timed_waiters={}", timer_mode(), super::sleepers())
 }
 
 fn memory(out: &mut Output) -> fmt::Result {
@@ -226,7 +246,8 @@ fn processes(out: &mut Output) -> fmt::Result {
         let level = match t.task_status {
             TaskStatus::Running => Some(policy.active_level()),
             TaskStatus::Ready => levels.iter().find(|(p, _)| *p == pid).map(|(_, q)| *q),
-            TaskStatus::Blocked => t.child_wait.as_ref().map(|w| w.slice.level),
+            TaskStatus::Blocked => t.child_wait.as_ref().map(|w| w.slice.level)
+                .or_else(|| t.timer_wait.as_ref().map(|w| w.slice.level)),
             TaskStatus::Zombie => None,
         }
         .map_or("-", |q| ["Q0", "Q1", "Q2"][q]);
@@ -240,7 +261,7 @@ fn processes(out: &mut Output) -> fmt::Result {
         let us = micros(t.usage.elapsed.saturating_add(run));
         writeln!(
             out,
-            "{:>4} {:>4} {:<9} {:<3} {:>11} {:>7}.{:02}  {}",
+            "{:>4} {:>4} {:<9} {:<3} {:>11} {:>7}.{:02}  {}{}",
             pid,
             ppid,
             status,
@@ -248,7 +269,8 @@ fn processes(out: &mut Output) -> fmt::Result {
             t.usage.dispatches,
             us / 1000,
             (us % 1000) / 10,
-            t.name.escape_debug()
+            t.name.escape_debug(),
+            if t.timer_wait.is_some() { " [timer]" } else if t.child_wait.is_some() { " [child]" } else { "" }
         )?;
         pending.extend(t.children.iter().rev().cloned());
     }
@@ -302,6 +324,8 @@ fn scheduler(out: &mut Output) -> fmt::Result {
         counts.dispatch, counts.preempt, counts.voluntary, counts.poll
     )?;
     writeln!(out, "child_wait={}  wakeup={}", counts.block, counts.wake)?;
+    writeln!(out, "timer_mode={}  timed_waiters={}  sleep_block={}  timer_wake={}  sleep_poll_yield={}",
+        timer_mode(), super::sleepers(), counts.sleep_block, counts.sleep_wake, counts.sleep_poll_yield)?;
     #[cfg(feature = "mlfq-runtime")]
     {
         writeln!(

@@ -20,7 +20,7 @@ const LOWEST_LEVEL: usize = QUANTA.len() - 1;
 
 pub(crate) struct TimeSlice {
     pub(crate) level: usize,
-    remaining: usize,
+    pub(crate) remaining: usize,
     #[cfg(feature = "mlfq-aging")]
     wait_wake_pending: bool,
     #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
@@ -364,6 +364,17 @@ impl<T> Mlfq<T> {
     #[cfg(feature = "deadline-preempt")]
     pub(crate) fn budget_exhausted(&self) -> bool {
         self.running.as_ref().is_some_and(|slice| slice.remaining == 0)
+    }
+
+    #[cfg(feature = "sleep-test-align")]
+    pub(crate) fn align_test_budget(&mut self, at: usize, now: usize) -> bool {
+        self.account_running(now);
+        let slice = self.running.as_mut().unwrap();
+        if slice.remaining == 0 || at <= now {
+            return false;
+        }
+        slice.remaining = at - now;
+        true
     }
 
     #[cfg(feature = "mlfq-accounting-test")]

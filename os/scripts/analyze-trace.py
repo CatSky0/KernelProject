@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate KTRACE v1 and reconstruct CPU and ready intervals for its scope."""
+"""Validate KTRACE v1/v2 and reconstruct CPU, ready and wait intervals."""
 
 import argparse
 import csv
@@ -100,6 +100,8 @@ class Task:
     level: int
     state: str = "created"
     wait_target: int = None
+    sleep_deadline: int = None
+    sleep_budget: int = None
     first_ready: int = None
     first_dispatch: int = None
     since: int = None
@@ -147,8 +149,11 @@ class Timeline:
 
     def step(self, event):
         time, task_id, kind, level, arg = event.time, event.task, event.kind, event.level, event.arg0
+        if kind in ("SLEEP", "SLEEP_WAKE", "SLEEP_RETURN") and self.meta["v"] != 2:
+            raise ValueError("sleep events require KTRACE v2")
         if (task_id <= 0 or event.pid <= 0 or level not in range(3)
-                or (kind not in ("WAKEUP", "MARK", "WAIT_WAKE") and event.arg1 != 0)):
+                or (kind not in ("WAKEUP", "MARK", "WAIT_WAKE", "SLEEP", "SLEEP_WAKE")
+                    and event.arg1 != 0)):
             raise ValueError("invalid task, PID, priority or reserved argument")
         if self.meta["policy"] == "rr" and level != 0:
             raise ValueError("RR priority must be zero")
@@ -186,6 +191,11 @@ class Timeline:
             return
         if kind == "MARK" and task.state == "running" and self.running == task_id and arg > 0:
             return
+        if kind == "SLEEP_RETURN" and task.state == "running" and self.running == task_id:
+            if arg != task.sleep_deadline or task.sleep_budget is not None or time < arg:
+                raise ValueError("sleep returned without matching wake")
+            task.sleep_deadline = None
+            return
         if kind == "READY" and task.state in ("created", "stopped") and arg == 0:
             if task.first_ready is None:
                 task.first_ready = time
@@ -203,7 +213,7 @@ class Timeline:
             task.task_changes_in += int(arg != 0 and arg != task_id)
             task.state, task.since = "running", time
             self.running = task_id
-        elif kind in ("PREEMPT", "YIELD", "EXIT", "BLOCK") and task.state == "running":
+        elif kind in ("PREEMPT", "YIELD", "EXIT", "BLOCK", "SLEEP") and task.state == "running":
             if self.running != task_id:
                 raise ValueError("stop does not match CPU owner")
             if kind == "PREEMPT":
@@ -223,13 +233,19 @@ class Timeline:
                 if arg != -1 and arg <= 0:
                     raise ValueError("invalid BLOCK target")
                 task.wait_target = arg
+            elif kind == "SLEEP":
+                if arg <= 0 or event.arg1 < 0 or task.sleep_deadline is not None:
+                    raise ValueError("invalid or repeated sleep")
+                task.sleep_deadline, task.sleep_budget = arg, event.arg1
             else:
+                if task.sleep_deadline is not None:
+                    raise ValueError("exit before sleep returned")
                 task.exit, task.exit_code = time, arg
             task.cpu += self.close_interval(task, time, "RUN")
             task.context_switch_out += 1
             self.running = None
-            task.state = {"EXIT": "zombie", "BLOCK": "blocked"}.get(kind, "stopped")
-            task.since = time if kind == "BLOCK" else None
+            task.state = {"EXIT": "zombie", "BLOCK": "blocked", "SLEEP": "sleeping"}.get(kind, "stopped")
+            task.since = time if kind in ("BLOCK", "SLEEP") else None
         elif kind == "WAKEUP" and task.state == "blocked":
             child = self.tasks.get(arg)
             if (child is None or child.state != "zombie" or child.parent != task_id
@@ -237,6 +253,11 @@ class Timeline:
                 raise ValueError("WAKEUP does not match an exited child")
             self.close_interval(task, time, "BLOCKED")
             task.state, task.since, task.wait_target = "stopped", None, None
+        elif kind == "SLEEP_WAKE" and task.state == "sleeping":
+            if arg != task.sleep_deadline or event.arg1 != task.sleep_budget or time < arg:
+                raise ValueError("premature, mismatched or budget-changing sleep wake")
+            self.close_interval(task, time, "SLEEP")
+            task.state, task.since, task.sleep_budget = "stopped", None, None
         elif kind == "REAP" and task.state == "zombie" and arg > 0 and arg != task_id:
             task.reap, task.state = time, "reaped"
             del self.pids[task.pid]
@@ -251,9 +272,10 @@ def assess(capture, expected_first=None):
     if not meta or not capture.trailer:
         errors.append("missing valid BEGIN or END")
     if meta:
-        if (meta["v"] != 1 or meta["policy"] not in POLICIES or meta["session"] <= 0
+        if (meta["v"] not in (1, 2) or meta["policy"] not in POLICIES or meta["session"] <= 0
                 or meta["owner"] <= 0 or meta["hz"] <= 0 or meta["first"] <= 0
-                or not 0 <= meta["dropped"] or not 0 <= meta["stored"] <= meta["capacity"] <= 8192
+                or not 0 <= meta["dropped"]
+                or not 0 <= meta["stored"] <= meta["capacity"] <= (8192 if meta["v"] == 1 else 32768)
                 or not 0 <= meta["start"] <= meta["end"]):
             errors.append("invalid capture metadata")
         if expected_first is not None and meta["first"] != expected_first:

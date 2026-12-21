@@ -1,10 +1,11 @@
 use super::event::Event;
 
-pub(super) const MAX_CAPACITY: usize = 8192;
+pub(super) const MAX_CAPACITY: usize = 32768;
 
 pub(super) struct Capture {
     #[cfg(feature = "deadline-metrics")]
-    pub(super) timer_start: [usize; 7],
+    pub(super) timer_start: [usize; 13],
+    pub(super) sleep_events: bool,
     #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
     previous: Option<[[usize; 3]; 3]>,
     pub(super) owner: usize,
@@ -48,6 +49,7 @@ impl Buffer {
         let session = self.next_session;
         self.next_session = session.checked_add(1)?;
         self.capture = Some(Capture {
+            sleep_events: capacity > 8192,
             #[cfg(feature = "deadline-metrics")]
             timer_start: crate::timer::statistics(),
             #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
@@ -81,6 +83,9 @@ impl Buffer {
         if capture.session != session || capture.capacity == 0 || capture.end.is_some() {
             return;
         }
+        capture.sleep_events |= matches!(
+            event.kind, super::event::Kind::Sleep | super::event::Kind::SleepWake | super::event::Kind::SleepReturn
+        );
         event.seq = self.next_seq;
         self.next_seq = self
             .next_seq

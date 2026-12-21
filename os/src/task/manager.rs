@@ -188,6 +188,36 @@ pub(super) fn on_wake(
         .on_wake(task, slice, now, child_exited);
 }
 
+pub(super) fn on_sleep(_task: &TaskControlBlock, _at: usize) -> BlockedSlice {
+    let mut scheduler = SCHEDULER.exclusive_access();
+    #[cfg(any(feature = "trace", feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
+    let now = crate::timer::get_time();
+    #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
+    scheduler.account_running(now);
+    let slice = scheduler.on_block();
+    #[cfg(feature = "trace")]
+    _task.trace.identity(_task.getpid()).record(
+        now, crate::trace::Kind::Sleep, _at as i64, trace_budget(&slice),
+    );
+    slice
+}
+
+pub(super) fn on_sleep_wake(task: Arc<TaskControlBlock>, slice: BlockedSlice, _at: usize, now: usize) {
+    #[cfg(feature = "trace")]
+    task.trace.identity(task.getpid()).record(
+        now, crate::trace::Kind::SleepWake, _at as i64, trace_budget(&slice),
+    );
+    SCHEDULER.exclusive_access().on_wake(task, slice, now, false);
+}
+
+#[cfg(feature = "trace")]
+fn trace_budget(_slice: &BlockedSlice) -> usize {
+    #[cfg(feature = "mlfq")]
+    { _slice.remaining }
+    #[cfg(not(feature = "mlfq"))]
+    { 0 }
+}
+
 pub(super) fn on_exit(
     #[cfg(feature = "trace")] task: &TaskControlBlock,
     #[cfg(feature = "trace")] exit_code: i32,

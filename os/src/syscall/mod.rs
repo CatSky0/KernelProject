@@ -46,6 +46,25 @@ pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
     match syscall_id {
         abi::INSPECT => crate::task::monitor::inspect(args[0], args[1], args[2]),
         abi::TIME_US => crate::task::monitor::micros(crate::timer::get_time()) as isize,
+        abi::SLEEP => match (args[0], args[1], args[2]) {
+            (abi::SLEEP_REL_MS | abi::SLEEP_ABS_US, value, 0) => {
+                let now = crate::timer::get_time();
+                let Some(at) = crate::timer::sleep_at(now, value, args[0] == abi::SLEEP_ABS_US) else {
+                    return -1;
+                };
+                if at > crate::timer::get_time() {
+                    crate::task::sleep_current(at);
+                }
+                0
+            }
+            (abi::SLEEP_POLL_YIELD, 0, 0) => {
+                crate::task::monitor::sleep_poll_yield();
+                sys_yield()
+            }
+            #[cfg(feature = "sleep-test-align")]
+            (3, 0, 0) => crate::timer::align_test_event(),
+            _ => -1,
+        },
         abi::FILE_SIZE => sys_file_size(args[0] as *const u8),
         #[cfg(feature = "benchmark")]
         SYSCALL_BENCHMARK => {

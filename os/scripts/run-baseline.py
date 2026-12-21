@@ -24,6 +24,14 @@ PROGRAMS = {
     "wait_tests": b"[wait-tests] ALL PASSED",
     "gateway_normal": b"[gateway] ALL PASSED",
     "gateway_burst": b"[gateway] ALL PASSED",
+    "sleep_tests": b"[sleep-tests] ALL PASSED",
+    "sleep_simple": b"r_sleep passed!",
+    "forktest2": b"forktest2 test passed!",
+    "sleep_align_tests": b"[sleep-align] ALL PASSED",
+    "periodic_a_poll": b"[periodic] ALL PASSED",
+    "periodic_a_block": b"[periodic] ALL PASSED",
+    "periodic_b_poll": b"[periodic] ALL PASSED",
+    "periodic_b_block": b"[periodic] ALL PASSED",
 }
 
 
@@ -31,7 +39,7 @@ def run(os_dir, log_path, scheduler, program, trace=False, *, config=None, comma
     scheduler_banner = f"[kernel] scheduler: {scheduler}".encode()
     command = command or [
         "make", "--no-print-directory", "boot", f"SCHED={scheduler}", f"TRACE={int(trace)}",
-        f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests', 'trace_owner_tests', 'wait_tests', 'gateway_normal', 'gateway_burst'))}",
+        f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests', 'trace_owner_tests', 'wait_tests', 'gateway_normal', 'gateway_burst', 'sleep_tests', 'sleep_align_tests', 'sleep_simple', 'forktest2'))}",
     ]
     with log_path.open("wb") as log, subprocess.Popen(
         command,

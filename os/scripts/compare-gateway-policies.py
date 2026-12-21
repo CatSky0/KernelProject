@@ -111,7 +111,7 @@ def run(args):
     require(not out.is_relative_to(OS) and not out.is_relative_to(ROOT/"user"),
             "keep logs outside source subprojects")
     for key in ("MAKEFLAGS", "MFLAGS", "GATEWAY_STATS", "WAIT_WAKE_PRIORITY", "WAIT_WAKE_Q0_DEMOTION",
-                "DEADLINE_PREEMPT", "DEADLINE_METRICS",
+                "DEADLINE_PREEMPT", "DEADLINE_METRICS", "SLEEP_TEST_ALIGN",
                 "TARGET_SUFFIX", "INIT", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET"):
         os.environ.pop(key, None)
     snapshot = source_hash(ROOT)

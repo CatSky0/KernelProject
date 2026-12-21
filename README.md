@@ -1,4 +1,13 @@
-# KernelProject v0.13.0 · 预算到期抢占
+# KernelProject v0.14.0 · 阻塞休眠和定时唤醒
+
+v0.14.0 为四种调度策略统一提供阻塞 sleep，定时唤醒可以和周期时钟、可选的预算到期抢占共存。在 [休眠设计](docs/sleep.md) 和 [验收报告](docs/v014-verification.md) 中可查看 API、工作负载和性能数据。
+
+```bash
+bash os/scripts/test-v014.sh "$(mktemp -d)" quick
+bash os/scripts/test-v014.sh "$(mktemp -d)" full
+```
+
+Windows 仍可在 RustOS 已配置的环境双击 `start-demo.cmd`。进入 Shell 后，`info` 和 `sched` 显示当前定时模式，`ps` 标注两类阻塞原因。以下 v0.13 和 v0.12 内容保留为历史入口和实验记录。
 
 v0.13.0 为累计运行时间策略新增可选的预算到期抢占。参见[本版实验报告和启动方式](docs/v013-deadline-preemption.md)。
 

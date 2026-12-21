@@ -67,8 +67,8 @@ ifneq ($(DEADLINE_PREEMPT),0)
 ifneq ($(DEADLINE_PREEMPT),1)
 $(error DEADLINE_PREEMPT must be 0 or 1)
 endif
-ifeq ($(filter $(SCHED),mlfq-runtime mlfq-aging),)
-$(error DEADLINE_PREEMPT=1 requires SCHED=mlfq-runtime or mlfq-aging)
+ifeq ($(filter $(SCHED),mlfq-runtime mlfq-aging mlfq-runtime-test mlfq-aging-test mlfq-runtime-starvation),)
+$(error DEADLINE_PREEMPT=1 requires a cumulative runtime policy)
 endif
 SCHED_FLAGS += --features deadline-preempt
 KERNEL_TARGET_DIR := $(KERNEL_TARGET_DIR)-deadline
@@ -82,6 +82,13 @@ $(error DEADLINE_METRICS=1 requires TRACE=1 and GATEWAY_STATS=1)
 endif
 SCHED_FLAGS += --features deadline-metrics
 KERNEL_TARGET_DIR := $(KERNEL_TARGET_DIR)-timer-stats
+endif
+ifeq ($(SLEEP_TEST_ALIGN),1)
+ifneq ($(SCHED):$(DEADLINE_PREEMPT):$(DEADLINE_METRICS),mlfq-aging:1:1)
+$(error SLEEP_TEST_ALIGN=1 requires SCHED=mlfq-aging DEADLINE_PREEMPT=1 DEADLINE_METRICS=1)
+endif
+SCHED_FLAGS += --features sleep-test-align
+KERNEL_TARGET_DIR := $(KERNEL_TARGET_DIR)-align-test
 endif
 KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
 INIT ?= initproc

@@ -96,7 +96,7 @@ def report(root):
             ax.grid(axis="y", alpha=.25)
             ax.set_axisbelow(True)
         panels.flat[0].legend(loc="upper right")
-        fig.suptitle(f"KernelProject v0.13.0 · {plan['repeats']} boots per cell · median across boots")
+        fig.suptitle(f"KernelProject v{plan['version']} · {plan['repeats']} boots per cell · median across boots")
         for ext in ("png", "svg"):
             path = out/f"{name}.{ext}"
             fig.savefig(path, dpi=170, metadata={"Date": None} if ext == "svg" else {})

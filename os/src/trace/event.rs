@@ -7,6 +7,9 @@ pub(crate) enum Kind {
     Yield,
     Block,
     Wakeup,
+    Sleep,
+    SleepWake,
+    SleepReturn,
     #[cfg(feature = "mlfq-aging")]
     WaitWake,
     Mark,
@@ -28,6 +31,9 @@ impl Kind {
             Self::Yield => "YIELD",
             Self::Block => "BLOCK",
             Self::Wakeup => "WAKEUP",
+            Self::Sleep => "SLEEP",
+            Self::SleepWake => "SLEEP_WAKE",
+            Self::SleepReturn => "SLEEP_RETURN",
             #[cfg(feature = "mlfq-aging")]
             Self::WaitWake => "WAIT_WAKE",
             Self::Mark => "MARK",

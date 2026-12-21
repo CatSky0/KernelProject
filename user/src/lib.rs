@@ -3,6 +3,7 @@
 pub mod console;
 mod lang_items;
 mod syscall;
+pub mod periodic;
 
 extern crate alloc;
 #[macro_use]
@@ -137,9 +138,36 @@ fn wait_default(pid: isize, exit_code: &mut i32) -> isize {
         }
     }
 }
-pub fn sleep(period_ms: usize) {
-    let start = sys_get_time();
-    while sys_get_time() < start + period_ms as isize {
-        sys_yield();
+/// Block for a relative millisecond interval. Returns 0 or -1 on overflow.
+pub fn sleep_blocking_ms(period_ms: usize) -> isize {
+    sys_sleep(inspect_abi::SLEEP_REL_MS, period_ms)
+}
+
+/// Block until a CLOCK_US deadline. A past deadline succeeds immediately.
+pub fn sleep_until_us(deadline_us: usize) -> isize {
+    sys_sleep(inspect_abi::SLEEP_ABS_US, deadline_us)
+}
+
+/// Wait for a relative millisecond interval by repeatedly yielding.
+pub fn sleep_polling(period_ms: usize) -> isize {
+    let Some(at) = period_ms.checked_mul(1000).and_then(|us| clock_us().checked_add(us)) else {
+        return -1;
+    };
+    sleep_polling_until_us(at)
+}
+
+/// Absolute deadline counterpart to the yield-based sleep comparison.
+pub fn sleep_polling_until_us(deadline_us: usize) -> isize {
+    if deadline_us > isize::MAX as usize {
+        return -1;
     }
+    while clock_us() < deadline_us {
+        sys_sleep(inspect_abi::SLEEP_POLL_YIELD, 0);
+    }
+    0
+}
+
+/// Default sleep uses the kernel's timer wait queue.
+pub fn sleep(period_ms: usize) -> isize {
+    sleep_blocking_ms(period_ms)
 }

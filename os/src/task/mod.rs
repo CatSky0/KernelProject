@@ -19,6 +19,7 @@ mod manager;
 pub(crate) mod monitor;
 mod pid;
 mod processor;
+mod sleep_queue;
 mod switch;
 #[allow(clippy::module_inception)]
 #[allow(rustdoc::private_intra_doc_links)]
@@ -30,6 +31,7 @@ use crate::scheduler::ReadyReason;
 use alloc::sync::Arc;
 pub use context::TaskContext;
 use lazy_static::*;
+use crate::sync::UPSafeCell;
 pub(crate) use manager::SCHEDULER_NAME;
 use manager::enqueue_task;
 #[cfg(all(feature = "mlfq-test", not(feature = "mlfq-runtime")))]
@@ -113,13 +115,70 @@ struct ChildWait {
     slice: manager::BlockedSlice,
 }
 
+struct TimerWait {
+    at: usize,
+    slice: manager::BlockedSlice,
+}
+
+static SLEEPERS: UPSafeCell<sleep_queue::SleepQueue<Arc<TaskControlBlock>>> =
+    unsafe { UPSafeCell::new(sleep_queue::SleepQueue::new()) };
+
+pub(crate) fn next_sleep() -> Option<usize> {
+    SLEEPERS.exclusive_access().next()
+}
+
+pub(crate) fn sleepers() -> usize {
+    SLEEPERS.exclusive_access().len()
+}
+
+pub(crate) fn sleep_current(at: usize) {
+    let task = take_current_task().unwrap();
+    let slice = manager::on_sleep(&task, at);
+    let mut inner = task.inner_exclusive_access();
+    assert!(inner.child_wait.is_none() && inner.timer_wait.is_none());
+    inner.timer_wait = Some(TimerWait { at, slice });
+    inner.task_status = TaskStatus::Blocked;
+    inner.usage.stop();
+    let task_cx = &mut inner.task_cx as *mut TaskContext;
+    drop(inner);
+    SLEEPERS.exclusive_access().push(at, task);
+    monitor::sleep_blocked();
+    schedule(task_cx);
+    #[cfg(feature = "trace")]
+    {
+        let task = current_task().unwrap();
+        task.trace.identity(task.getpid()).record(
+            crate::timer::get_time(), crate::trace::Kind::SleepReturn, at as i64, 0,
+        );
+    }
+}
+
+pub(crate) fn wake_sleepers(now: usize) {
+    loop {
+        let entry = SLEEPERS.exclusive_access().pop_due(now);
+        let Some((at, task)) = entry else { break; };
+        let mut inner = task.inner_exclusive_access();
+        let wait = inner.timer_wait.take().expect("sleep queue entry without timer wait");
+        assert!(inner.task_status == TaskStatus::Blocked && wait.at == at);
+        inner.task_status = TaskStatus::Ready;
+        drop(inner);
+        monitor::sleep_woken();
+        manager::on_sleep_wake(task, wait.slice, at, now);
+    }
+}
+
+#[cfg(feature = "sleep-test-align")]
+pub(crate) fn align_test_budget(at: usize, now: usize) -> bool {
+    manager::SCHEDULER.exclusive_access().align_test_budget(at, now)
+}
+
 /// Called after a failed child scan in the same single-hart syscall.
 /// The syscall cannot be preempted between the scan and publishing the wait.
 pub(crate) fn block_current_on_child(target: isize) {
     let task = take_current_task().unwrap();
     let slice = manager::on_block(&task, target);
     let mut inner = task.inner_exclusive_access();
-    debug_assert!(inner.child_wait.is_none());
+    debug_assert!(inner.child_wait.is_none() && inner.timer_wait.is_none());
     inner.child_wait = Some(ChildWait { target, slice });
     inner.task_status = TaskStatus::Blocked;
     inner.usage.stop();
