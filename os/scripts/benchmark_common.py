@@ -88,7 +88,8 @@ def source_hash(root):
             folders[:] = [name for name in folders if name not in {"target", "__pycache__", ".git"}]
             files.extend(Path(path) / name for name in names)
     digest = hashlib.sha256()
-    for path in sorted(files):
+    # Match POSIX Path component order on Windows as well as on the collector.
+    for path in sorted(files, key=lambda p: p.relative_to(root).parts):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(bytes.fromhex(sha256(path)))
     return digest.hexdigest()

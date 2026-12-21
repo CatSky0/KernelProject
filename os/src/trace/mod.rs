@@ -134,6 +134,14 @@ pub(crate) fn mark(code: usize, value: usize) -> isize {
     0
 }
 
+/// Release a session whose owner left before the explicit release syscall.
+/// An unclosed capture is discarded without publishing a partial trace.
+pub(crate) fn owner_exited(owner: usize) {
+    if TRACE.exclusive_access().release_owner(owner) {
+        ACTIVE.store(0, Relaxed);
+    }
+}
+
 pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
     let mut buffer = TRACE.exclusive_access();
     match (op, arg) {
@@ -155,7 +163,24 @@ pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
             };
             capture.end = Some(get_time());
             ACTIVE.store(0, Relaxed);
+            #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
+            let overruns = capture.restore_overruns().expect("active capture owns its snapshot");
             let capture = buffer.capture.as_ref().unwrap();
+            // Separate records outside the frozen KTRACE v1 stream.
+            #[cfg(feature = "gateway-stats")]
+            println!(
+                "GWEVAL session={} policy={} aging_ms={} wake={} q0={} tick={}",
+                capture.session,
+                crate::task::SCHEDULER_NAME,
+                option_env!("KERNEL_AGING_MS").unwrap_or("200"),
+                option_env!("KERNEL_WAIT_WAKE_PRIORITY").unwrap_or("0"),
+                option_env!("KERNEL_WAIT_WAKE_Q0_DEMOTION").unwrap_or("0"),
+                crate::timer::tick_units()
+            );
+            #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
+            for (q, [n, sum, peak]) in overruns.into_iter().enumerate() {
+                println!("GWEXCESS q={} n={} sum={} max={}", q, n, sum, peak);
+            }
             println!(
                 "KTRACE BEGIN v=1 session={} owner={} policy={} hz={} start={} end={} capacity={} first={} stored={} dropped={}",
                 capture.session,

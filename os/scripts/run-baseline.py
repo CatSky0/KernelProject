@@ -18,6 +18,7 @@ PROGRAMS = {
     "accounting_tests": b"[accounting] ALL PASSED",
     "starvation_tests": b"[starvation] ALL PASSED",
     "trace_tests": b"[trace-tests] ALL PASSED",
+    "trace_owner_tests": b"[trace-owner] ALL PASSED",
     "trace_priority_tests": b"[trace-priority] ALL PASSED",
     "benchmark_tests": b"[benchmark] ALL PASSED",
     "wait_tests": b"[wait-tests] ALL PASSED",
@@ -30,7 +31,7 @@ def run(os_dir, log_path, scheduler, program, trace=False, *, config=None, comma
     scheduler_banner = f"[kernel] scheduler: {scheduler}".encode()
     command = command or [
         "make", "--no-print-directory", "boot", f"SCHED={scheduler}", f"TRACE={int(trace)}",
-        f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests', 'wait_tests', 'gateway_normal', 'gateway_burst'))}",
+        f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests', 'trace_owner_tests', 'wait_tests', 'gateway_normal', 'gateway_burst'))}",
     ]
     with log_path.open("wb") as log, subprocess.Popen(
         command,

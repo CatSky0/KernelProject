@@ -1,12 +1,32 @@
-# KernelProject v0.11.0
+# KernelProject v0.12.1 · Unified Gateway Scheduler Evaluation
 
-本版本围绕内核运行状态的可观察性与交互体验进行完善，新增进程状态查询、调度器监控、物理内存统计、时间片超额统计及交互式 Shell，完善文件系统操作、自动化回归测试与性能分析工具。
+v0.12.1 修复 KTRACE 会话所有者退出后的清理，增加实验源码严格校验，并统一从当前源码启动演示。Windows 在解压目录中双击 `start-demo.cmd`，WSL2/Linux 在同一目录运行 `bash run-demo.sh`。看到 `kp[/] >>` 后输入 `info` 查看内核版本，输入 `sched` 查看当前策略。
 
-山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。v0.11.0 从 v0.10.0 源码快照 `62df560` 继续开发，沿用 rCore-Tutorial-v3 第六章的基础结构，使用 Rust 在 QEMU `virt` 单核环境运行。
+修订内容、实测与复算命令见 [v0.12.1 验收记录](docs/v0121-verification.md)。下文的 v0.12.0 性能报告保留原版实测数值。
+
+山东大学「果酱蘸生姜队」基于 rCore-Tutorial-v3 第六章扩展的 Rust / RISC-V 64 教学内核，运行在 QEMU virt 单核、OpenSBI、Sv39 和 easy-fs 上。v0.12.0 从正式 v0.11.0 的 `a7a4f9786ad673ff6de06d507f4992fda16ea344` 继续开发。
+
+本版用同一套网关程序比较 RR、基础 MLFQ、累计时间记账和 Aging。实验保持调度算法、负载、1/2/4 tick 配额、200 ms Aging 阈值和默认 RR 不变，关闭两项实验性唤醒优待。新增的捕获统计只在实验显式启用。详见[性能报告与后续设计](docs/gateway-policy-comparison.md)、[验收记录和复现说明](docs/v012-verification.md)、[代码来源及 AI 辅助范围](docs/source-attribution.md)。
+
+## 统一网关评测
+
+在 WSL2/Linux 中准备项目固定的 Rust 工具链、GNU Make、QEMU RISC-V、Python 3.11+ 和 Matplotlib。先进入源码根目录。每次实验都使用新的空目录，推荐在 WSL 文件系统中构建。
+
+```bash
+python3 -m venv "$HOME/.venvs/kp012"
+source "$HOME/.venvs/kp012/bin/activate"
+python3 -m pip install -r os/scripts/requirements-benchmarks.txt
+out=$(mktemp -d)
+bash os/scripts/test-v012.sh "$out" full
+```
+
+`quick` 模式执行历史回归、8 次试跑、异常日志测试、复算和制图。`full` 模式通过试跑验收后另跑 80 次正式实验，生成并核验 10 对 PNG/SVG，最后用 8 次关闭新增统计的对照检查观测影响。原始数据、汇总、图表分别在 `$out/formal/raw`、`processed` 和 `figures` 下。已交付结果可直接离线核验，无需启动 QEMU。
+
+在 v0.12.0 正式实验的突发场景中，基础 MLFQ 的查询返回中位数为 6.39 ms，最慢一条为 122.69 ms。RR 的后台最长连续就绪等待为 59.13 ms，基础 MLFQ 为 220.07 ms。每组 10 次启动的派发路径均相同，结论限于当前闭环负载和虚拟时钟。
 
 ## 现场演示
 
-**Windows** 用户解压完整演示包后，可在已配置 RustOS 发行版的电脑上双击 `start-demo.cmd`。**WSL2 或 Linux** 用户在项目根目录执行 `bash run-demo.sh`。需要 `qemu-system-riscv64`，演示包自带内核和磁盘。源码包首次启动需要 Rust 构建环境。
+**Windows** 用户在已配置 RustOS 发行版的电脑上双击 `start-demo.cmd`。**WSL2 或 Linux** 用户在项目根目录执行 `bash run-demo.sh`。本版只提供源码包和实验结果包，演示脚本从源码构建，需准备 Rust 工具链、Make 和 `qemu-system-riscv64`。演示默认选择 mlfq-aging，普通内核构建默认使用 RR。
 
 看到 `kp[/] >>` 后，按顺序逐条输入以下命令。
 
@@ -22,11 +42,11 @@ gateway burst
 
 在 `demo` 中，把三个 READY 进程的 PID 与 `ready PIDs` 对照。演示结束后，观察进程回收及物理页使用量的变化。最后两条命令展示同样 24 个短查询分散到达和集中到达时的返回时间。详见[演示指南和测量口径](docs/v011-shell.md)。
 
-按 **Ctrl+A**，松开后按 **x** 退出 QEMU。演示使用临时磁盘，重启会还原。`bash run-demo.sh rr` 可以换成轮转策略。修改源码后请用 `make demo` 重新构建，`bash run-demo.sh` 优先加载归档中的预编译版本。
+按 **Ctrl+A**，松开后按 **x** 退出 QEMU。演示使用临时磁盘，重启会还原。`bash run-demo.sh rr` 可以换成轮转策略。v0.12.1 的启动脚本调用 `make demo` 构建所选策略的内核和文件系统。即使目录里留有旧 `demo-bin`，也会使用当前工程。Shell 中的 `gateway normal` 和 `gateway burst` 用于演示，正式实验由脚本启动 `gateway_normal`、`gateway_burst` 并核验 KTRACE。
 
 内核支持用户态 Shell、系统调用、用户地址空间隔离、定时器抢占、fork/exec/wait、PID 回收及 easy-fs 文件系统。调度选项为 RR、整 tick MLFQ、累计用时 MLFQ 和累计用时 MLFQ 加 Aging，默认选择 RR。
 
-完整演示包可打开 `guide.html`，离线查看四个预编译内核的实测串口输出和讲解。测试结果见 [v0.11.0 验收记录](docs/v011-verification.md)。
+历史 v0.11.0 演示包中的 `guide.html` 和预编译镜像仅对应旧版。旧版测试结果见 [v0.11.0 验收记录](docs/v011-verification.md)。
 
 ## 工程结构
 
@@ -150,6 +170,6 @@ python os/scripts/plot-benchmarks.py "$out"
 python os/tests/benchmark_figures.py "$out"
 ```
 
-正式矩阵使用 `python os/scripts/run-benchmarks.py --runs 10 --out artifacts/benchmarks`。每轮保留构建与运行配置、内核哈希、原始串口日志及失败原因。各负载参数、统计定义与复现实验步骤详见 [实验平台](docs/benchmarks.md)。本版实测见 [性能分析](docs/performance-analysis.md)，图表说明见 [可视化](docs/visualization.md)。
+历史矩阵使用 `python os/scripts/run-benchmarks.py --runs 10 --out artifacts/benchmarks`。每轮保留构建与运行配置、内核哈希、原始串口日志及失败原因。各负载参数、统计定义与复现实验步骤详见 [实验平台](docs/benchmarks.md)。v0.7.0 实测见 [性能分析](docs/performance-analysis.md)，图表说明见 [可视化](docs/visualization.md)。
 
 内核及本阶段代码采用仓库 [GPL-3.0](LICENSE) 许可，第三方组件遵循各自许可。本文及本队新增的设计文字采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。

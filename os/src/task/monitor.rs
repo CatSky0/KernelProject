@@ -68,6 +68,26 @@ pub(crate) fn micros(ticks: usize) -> usize {
     ((ticks as u128 * 1_000_000) / clock_freq() as u128) as usize
 }
 
+// The run maximum cannot be recovered by subtracting two lifetime maxima.
+// Keep the original counters on the side for one single-hart capture. No
+// sampling, printing or additional clocks in the scheduler's accounting path.
+#[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
+pub(crate) fn begin_overruns() -> [[usize; 3]; 3] {
+    core::mem::take(&mut SCHEDULER.exclusive_access().overruns)
+}
+
+#[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
+pub(crate) fn finish_overruns(previous: [[usize; 3]; 3]) -> [[usize; 3]; 3] {
+    let mut policy = SCHEDULER.exclusive_access();
+    let sample = policy.overruns;
+    for (cur, old) in policy.overruns.iter_mut().zip(previous) {
+        cur[0] = cur[0].saturating_add(old[0]);
+        cur[1] = cur[1].saturating_add(old[1]);
+        cur[2] = cur[2].max(old[2]);
+    }
+    sample
+}
+
 // Write across already checked user pages without an 8 KiB kernel-stack copy.
 // There is no yield, console I/O or switch while a buffer/TCB is borrowed.
 struct Output {

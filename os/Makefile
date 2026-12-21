@@ -53,7 +53,14 @@ ifeq ($(BENCH),1)
 SCHED_FLAGS += --features benchmark
 BENCH_SUFFIX := -bench
 endif
-KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)$(BENCH_SUFFIX)$(WAIT_WAKE_SUFFIX)$(TARGET_SUFFIX)
+ifeq ($(GATEWAY_STATS),1)
+ifneq ($(TRACE),1)
+$(error GATEWAY_STATS=1 requires TRACE=1)
+endif
+SCHED_FLAGS += --features gateway-stats
+GATEWAY_SUFFIX := -gateway
+endif
+KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)$(BENCH_SUFFIX)$(WAIT_WAKE_SUFFIX)$(GATEWAY_SUFFIX)$(TARGET_SUFFIX)
 KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
 INIT ?= initproc
 FS_IMG := ../user/target/$(TARGET)/release/$(INIT).img

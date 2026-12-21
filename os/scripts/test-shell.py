@@ -55,7 +55,8 @@ def test(command, args):
             return used, peak
 
         try:
-            step(None, "Rust user shell", "v0.11.0", f"policy={args.sched} ", "help", "demo")
+            banner = step(None, "Rust user shell", f"policy={args.sched} ", "help", "demo")
+            check("[kernel] KernelProject v0.12.1 " in banner, banner)
             step("help", "gateway burst", "write NAME.txt", "time APP")
             step("help sched", "ready PIDs", "input_poll")
             step("info", f"policy={args.sched} ", f"trace={str(args.trace).lower()}")

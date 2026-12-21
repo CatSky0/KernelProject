@@ -162,6 +162,9 @@ pub fn exit_current_and_run_next(exit_code: i32) {
         #[cfg(feature = "trace")]
         exit_code,
     );
+    // Exit accounting has completed and released the scheduler borrow.
+    #[cfg(feature = "trace")]
+    crate::trace::owner_exited(task.trace.id);
 
     // **** access current TCB exclusively
     let mut inner = task.inner_exclusive_access();

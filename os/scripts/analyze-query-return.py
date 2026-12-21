@@ -62,10 +62,10 @@ def unique(events, kind):
     return result
 
 
-def correlate(events, timeline, owner, arrivals=ARRIVALS):
+def correlate(events, timeline, owner, arrivals=ARRIVALS, *, burst=True):
     """Join application markers to scheduler events by query and lifecycle ID."""
     begins = [e for e in events if e.kind == "MARK" and e.arg0 == 1]
-    require(len(begins) == 1 and begins[0].arg1 == 1, "expected burst gateway coordinator marker")
+    require(len(begins) == 1 and begins[0].arg1 == int(burst), "unexpected gateway coordinator marker")
     coordinator = begins[0].task
     require(timeline.tasks[coordinator].parent == owner, "coordinator parent does not match capture owner")
     grouped = defaultdict(list)
