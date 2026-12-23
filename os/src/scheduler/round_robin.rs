@@ -1,5 +1,5 @@
 // FIFO operations moved from KernelProject v0.1.0 task/manager.rs (GPL-3.0),
-// derived from rCore-Tutorial-v3 Chapter 6. See docs/source-attribution.md.
+// derived from rCore-Tutorial-v3 Chapter 6. See docs/代码来源与许可.md.
 //! Round-robin ready queue.
 
 use super::{ReadyReason, SchedulingPolicy};

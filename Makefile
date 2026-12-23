@@ -15,8 +15,12 @@ demo:
 demo-boot:
 	$(MAKE) -C os boot SCHED=$(DEMO_SCHED) TRACE=1 ICOUNT=1 SNAPSHOT=1
 
+.PHONY: fmt
 fmt:
-	cd easy-fs; cargo fmt; cd ../easy-fs-fuse cargo fmt; cd ../os ; cargo fmt; cd ../user; cargo fmt; cd ..
+	cd easy-fs && cargo fmt
+	cd easy-fs-fuse && cargo fmt
+	cd os && cargo fmt
+	cd user && cargo fmt
 
 
 

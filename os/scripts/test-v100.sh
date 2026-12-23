@@ -33,4 +33,4 @@ if [[ "$mode" == full ]]; then
     bash os/scripts/test-v0151.sh "$out/pressure"
     bash os/scripts/test-v015.sh "$out/regression" quick
 fi
-echo "KernelProject v1.0.0 candidate verification ($mode) passed"
+echo "KernelProject v1.0.0 verification ($mode) passed"

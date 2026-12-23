@@ -22,7 +22,7 @@
   <main>
     <div class="intro">
       <div><p class="eyebrow">山东大学 · 果酱蘸生姜队</p><h1 id="title">调度时间线</h1></div>
-      <small class="version">v1.0.0 候选版</small>
+      <small class="version">v1.0.0</small>
     </div>
     <p id="error" role="alert" hidden></p>
     <section class="panel controls" id="controls" aria-label="回放控制">
@@ -33,14 +33,14 @@
         <label class="import">导入 JSON<input id="import" type="file" accept=".json,application/json"></label>
       </div>
       <div class="transport">
-        <button class="primary" id="play">播放</button>
-        <button id="step">单步 →</button>
-        <button id="reset">重置</button>
+        <button class="primary" id="play" disabled>播放</button>
+        <button id="step" disabled>单步 →</button>
+        <button id="reset" disabled>重置</button>
         <label class="speed">速度 <select id="speed">
           <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
           <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
         </select></label>
-        <input id="position" type="range" min="0" max="0" step="1" aria-label="事件位置">
+        <input id="position" disabled type="range" min="0" max="0" step="1" aria-label="事件位置">
         <output id="counter"></output>
       </div>
       <p id="source" class="source"></p>

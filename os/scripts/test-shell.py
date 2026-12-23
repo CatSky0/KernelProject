@@ -42,7 +42,7 @@ def test(command, args):
                 received.extend(data)
                 check(time.monotonic() < deadline, f"timeout on {text!r}")
             result = received.decode("utf-8", errors="replace").replace("\r", "")
-            check("panicked" not in result and "kernel killed" not in result, result)
+            check("panicked" not in result.lower() and "kernel killed" not in result.lower(), result)
             for match in expected:
                 check(match in result, f"{text!r}: missing {match!r} in {result}")
             return result
@@ -105,7 +105,14 @@ def test(command, args):
             step("cat note.txt", "\nOK\n")
             step("clear", "\x1b[2J")
             if not args.trace:
-                step("gateway_burst", "TRACE=1")
+                for name in (
+                    "gateway_burst", "gateway_demo_normal", "gateway_demo_burst",
+                    "gateway_ipc_normal", "gateway_ipc_burst", "gateway_ipc_normal_poll",
+                    "gateway_ipc_burst_poll", "periodic_a_block", "periodic_b_block",
+                    "periodic_a_poll", "periodic_b_poll", "sleep_tests", "sleep_align_tests",
+                    "trace_owner_tests",
+                ):
+                    step(name, f"{name} 需要 TRACE=1")
             print(f"PASS {args.sched} trace={args.trace} serial shell: {args.log}")
         finally:
             if guest.poll() is None:

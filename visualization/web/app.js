@@ -214,6 +214,23 @@ function drawTimeline() {
   ctx.fillRect(x(cursor), 22, 1, height - 27);
 }
 
+function budgetText(sample) {
+  const { policy, hz } = view.capture.metadata;
+  if (policy === "rr") return "RR 按时间片轮转，日志中没有每个任务的剩余预算。";
+  if (!sample) return "尚未观测到预算采样。";
+  const { id, kind, ticks } = sample;
+  let value;
+  if (["mlfq", "mlfq-test", "mlfq-accounting-test"].includes(policy)) {
+    value = ticks + " 个调度节拍";
+  } else if (["mlfq-runtime", "mlfq-runtime-test", "mlfq-runtime-starvation",
+    "mlfq-aging", "mlfq-aging-test"].includes(policy) && hz > 0) {
+    value = ticks + " 个硬件计时单位（" + number(ms(ticks)) + " ms）";
+  } else {
+    value = ticks + "（单位未知）";
+  }
+  return "最近预算采样 · T" + id + " " + kind + " " + value + "。当前剩余预算未知。";
+}
+
 function renderSchedule(state, counts) {
   const queues = $("queues");
   queues.replaceChildren();
@@ -236,10 +253,7 @@ function renderSchedule(state, counts) {
   const event = view.capture.events[view.cursor - 1];
   $("current-event").textContent = event
     ? "T" + event[3] + " · " + event[4] + " · " + describe(event) : "等待播放或选择事件";
-  $("budget").textContent = state.budget
-    ? "最近预算采样 · T" + state.budget.id + " " + state.budget.kind + " " + state.budget.ticks
-      + " tick（" + number(ms(state.budget.ticks)) + " ms）。当前剩余预算未知。"
-    : "当前剩余预算未知。预算事件表示扣费条件，计时模式需查实验计划。";
+  $("budget").textContent = budgetText(state.budget);
   drawTimeline();
 }
 
