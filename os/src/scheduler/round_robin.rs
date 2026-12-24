@@ -32,6 +32,7 @@ impl<T> RoundRobin<T> {
 }
 
 impl<T> SchedulingPolicy<T> for RoundRobin<T> {
+    // RR 每次周期中断都触发轮转，阻塞期间无需保存队列层级和剩余预算。
     type BlockedSlice = ();
     const NAME: &'static str = "rr";
 
@@ -56,6 +57,7 @@ impl<T> SchedulingPolicy<T> for RoundRobin<T> {
     fn on_block(&mut self) {}
 
     fn on_wake(&mut self, task: T, (): (), now: usize, _child_exited: bool) {
+        // 唤醒的任务排到队尾，和已有就绪任务按入队顺序轮流运行。
         self.enqueue(task, ReadyReason::New, now);
     }
 

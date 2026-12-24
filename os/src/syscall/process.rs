@@ -191,6 +191,7 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32, options: usize) -> isize
         _ => return -1,
     };
     loop {
+        // 有匹配的子进程但尚无可回收者时返回 -2。阻塞模式在内核中等待，唤醒后重新扫描。
         let result = waitpid_once(pid, exit_code_ptr, blocking);
         if result != -2 || !blocking {
             return result;
@@ -200,6 +201,7 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32, options: usize) -> isize
 }
 
 fn waitpid_once(pid: isize, exit_code_ptr: *mut i32, _blocking: bool) -> isize {
+    // 先验证退出码的写入位置，避免移除子进程后才发现结果无法交给父进程。
     let Some(mut result) = user_access::buffer(current_user_token(), exit_code_ptr.cast(), 4, true)
     else {
         return -1;
@@ -234,6 +236,7 @@ fn waitpid_once(pid: isize, exit_code_ptr: *mut i32, _blocking: bool) -> isize {
         #[cfg(feature = "mlfq-starvation-test")]
         crate::task::starvation_reap(found_pid, exit_code);
         // ++++ release child PCB
+        // 退出码可能横跨两个用户页，按页内切片的长度依次写回。
         let bytes = exit_code.to_le_bytes();
         let mut offset = 0;
         for slice in result.buffers.iter_mut() {

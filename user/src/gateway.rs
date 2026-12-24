@@ -70,6 +70,7 @@ struct Child {
 
 fn spawn<const TRACE: bool>(job: Job, id: usize) -> Child {
     if job == Job::Query {
+        // 在 fork 前记录请求发出时刻，查询响应时间包含创建子进程和等待调度的开销。
         mark::<TRACE>(QUERY_ISSUE, id);
     }
     let pid = fork();
@@ -108,6 +109,7 @@ fn reap<const TRACE: bool>(
         Job::Historical => *historical_sum += checksum as usize,
         Job::Query => {
             if TRACE {
+                // 以父进程回收到查询结果为终点，子进程退出后父进程还可能等待调度。
                 mark::<TRACE>(QUERY_RETURN, child.id);
             } else {
                 response[child.id] = crate::clock_us() - response[child.id];
@@ -130,6 +132,7 @@ fn coordinate<const TRACE: bool>(burst: bool) -> i32 {
     // One deliberate handoff gives the new analyzers a chance to start.
     // All subsequent inter-round waits block on child completion.
     yield_();
+    // 两种负载的查询总量相同。Burst 把更多查询集中到首轮，便于对比排队延迟。
     let arrivals = if burst {
         [12, 4, 4, 4]
     } else {
@@ -145,6 +148,7 @@ fn coordinate<const TRACE: bool>(burst: bool) -> i32 {
             query += 1;
         }
         live.push(spawn::<TRACE>(Job::Batch, round));
+        // 每轮只等本轮查询和一个批处理完成。顺带回收的后台进程不抵扣本轮任务数。
         let mut remaining = count + 1;
         while remaining > 0 {
             if reap::<TRACE>(&mut live, &mut sum, &mut response) != Job::Historical {

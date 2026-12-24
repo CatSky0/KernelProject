@@ -33,6 +33,7 @@ pub fn get_time_ms() -> usize {
 }
 
 pub(crate) fn sleep_at(now: usize, value: usize, absolute_us: bool) -> Option<usize> {
+    // 绝对时间以微秒传入，相对时长以毫秒传入。两者都向上取整，避免提前唤醒。
     let units = if absolute_us { 1_000_000 } else { 1_000 };
     let ticks = time_units::ceil_units(value, clock_freq(), units)?;
     let at = if absolute_us { ticks } else { now.checked_add(ticks)? };
@@ -88,6 +89,7 @@ fn service(now: usize, running: bool) {
             stats[6] += now - budget_at.unwrap();
         }
     }
+    // 先让本轮到期的任务进入就绪队列，随后进行的周期抢占检查才能看到这些任务。
     if due.sleep {
         crate::task::wake_sleepers(now);
     }
@@ -104,6 +106,7 @@ fn service(now: usize, running: bool) {
     }
 }
 
+// 就绪队列为空且存在休眠任务时，用 WFI 等待时钟事件。空闲期间没有运行预算需要扣减。
 pub(crate) fn idle_wait() {
     if crate::task::next_sleep().is_none() {
         return;

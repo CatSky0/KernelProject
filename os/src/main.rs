@@ -87,6 +87,7 @@ fn clear_bss() {
 pub fn rust_main(_hart_id: usize, dtb_pa: usize) -> ! {
     clear_bss();
     logging::init();
+    // 先从设备树读取时钟频率，后续时间片和休眠时长都要换算成硬件计数。
     device_tree::init(dtb_pa);
     info!("[kernel] Hello, world!");
     mm::init();
@@ -99,6 +100,7 @@ pub fn rust_main(_hart_id: usize, dtb_pa: usize) -> ! {
         "[kernel] KernelProject v{}  /  RV64  /  Sv39  /  easy-fs",
         env!("CARGO_PKG_VERSION")
     );
+    // 将 initproc 放入就绪队列，首次进入用户态也走正常的调度路径。
     task::add_initproc();
     task::run_tasks();
     panic!("Unreachable in rust_main!");

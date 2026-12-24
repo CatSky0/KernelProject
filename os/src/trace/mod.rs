@@ -43,6 +43,7 @@ impl TaskTrace {
             })
             .expect("task identity exhausted");
         let active = ACTIVE.load(Relaxed);
+        // 当前会话只纳入采集者新建的后代，既有无关任务不会自动加入。
         let session = if active != 0
             && parent.is_some_and(|parent| {
                 parent.session == active
@@ -95,6 +96,7 @@ impl TaskTrace {
 }
 
 impl Identity {
+    // 同时校验会话轮次，避免上一轮任务向新一轮采集写入事件。
     pub(crate) fn active(self) -> bool {
         self.session != 0 && self.session == ACTIVE.load(Relaxed)
     }
@@ -125,6 +127,7 @@ impl Identity {
 }
 
 /// Allow a captured descendant to log an application event in its own lifecycle.
+// 用户标记使用调用者自身身份，不能指定其他任务的生命周期。
 pub(crate) fn mark(code: usize, value: usize) -> isize {
     if !(1..=i64::MAX as usize).contains(&code) {
         return -1;
@@ -157,6 +160,7 @@ pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
                 ACTIVE.store(session, Relaxed);
             }
         }
+        // 只有会话所有者可停止采集，先冻结记录，再通过串口统一导出。
         (2, 0) => {
             let Some(capture) = buffer
                 .capture
@@ -217,6 +221,7 @@ pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
                 capture.stored,
                 capture.dropped
             );
+            // 输出字段顺序固定，宿主机解析器据此重建事件链和运行区间。
             for event in buffer.events(capture) {
                 println!(
                     "KTRACE E {} {} {} {} {} {} {} {}",
@@ -235,6 +240,7 @@ pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
                 capture.session, capture.stored
             );
         }
+        // 显式释放要求采集已经停止。若所有者提前退出，owner_exited 会直接丢弃本轮记录。
         (3, 0) => {
             if !buffer
                 .capture

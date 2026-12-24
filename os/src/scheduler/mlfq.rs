@@ -15,6 +15,7 @@ use super::{ReadyReason, SchedulingPolicy};
 use crate::trace::WaitWakeDecision;
 use alloc::collections::VecDeque;
 
+// Q0 优先级最高。各级预算以周期时钟节拍表示，运行时间记账模式再将它换算为硬件计数单位。
 const QUANTA: [usize; 3] = [1, 2, 4];
 const LOWEST_LEVEL: usize = QUANTA.len() - 1;
 
@@ -282,6 +283,7 @@ impl<T> Mlfq<T> {
     }
 
     #[cfg(feature = "mlfq-aging")]
+    // 选取任务和处理周期中断都会检查老化，两次扫描至少间隔一个时钟节拍。
     fn check_aging(&mut self, now: usize) {
         if self
             .last_aging_check
@@ -294,6 +296,7 @@ impl<T> Mlfq<T> {
         for level in (1..=LOWEST_LEVEL).rev() {
             for _ in 0..self.ready[level].len() {
                 let mut entry = self.ready[level].pop_front().unwrap();
+                // 只比较本次连续就绪时长。AGING_MS=off 对应 usize::MAX，保留等待统计但关闭提升。
                 if entry.slice.wait.current(now) >= self.aging_threshold
                     && self.aging_threshold != usize::MAX
                 {
@@ -313,6 +316,7 @@ impl<T> Mlfq<T> {
                         now,
                         crate::trace::QueueEvent::Promote { from: level },
                     );
+                    // 提升时发放完整的 Q0 预算。任务仍在等待 CPU，原入队时间要保留到真正出队。
                     entry.slice.level = 0;
                     entry.slice.remaining = QUANTA[0] * self.units_per_tick;
                     entry.slice.wait.promotions = entry.slice.wait.promotions.saturating_add(1);
@@ -332,6 +336,7 @@ impl<T> Mlfq<T> {
 
     #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
     pub(crate) fn account_running(&mut self, now: usize) {
+        // 把本次采样时刻留作下次起点，避免时钟中断与随后重新入队时重复扣除同一段运行时间。
         let start = self
             .sampled_at
             .replace(now)
@@ -365,6 +370,7 @@ impl<T> Mlfq<T> {
 
     #[cfg(feature = "deadline-preempt")]
     pub(crate) fn budget_deadline(&self) -> Option<usize> {
+        // 剩余预算对应上次采样时刻。若从当前时刻重新起算，反复设置定时器会推迟抢占。
         self.sampled_at.zip(self.running.as_ref())
             .map(|(sampled, slice)| sampled.saturating_add(slice.remaining))
     }
@@ -466,6 +472,7 @@ impl<T> Mlfq<T> {
         if self.ready[1].is_empty() {
             return;
         }
+        // 两种唤醒实验都只允许一个优先标记。若标记任务插队，下次从 Q1 取任务时须选队首。
         let skip = self.q1_ordinary_due
             || self.ready[1]
                 .iter()
@@ -555,9 +562,11 @@ impl<T> Mlfq<T> {
                     .expect("worker without experiment")
                     .record_demotion(slot, slice.level);
             }
+            // 仅在预算耗尽后降级并按新层级补充预算。Q2 已是最低级，用完后仍回到 Q2 队尾。
             slice.level = (slice.level + 1).min(LOWEST_LEVEL);
             slice.remaining = QUANTA[slice.level] * self.units_per_tick;
             #[cfg(feature = "mlfq-aging")]
+            // 此实验只考虑被子进程退出唤醒、且因 Q0 预算耗尽而降到 Q1 的父进程。
             if self.q0_demotion_priority && _child_exit && slice.level == 1 {
                 self.offer_wait_wake(&task, &mut slice, _now);
             }
@@ -593,6 +602,7 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
     };
 
     fn enqueue(&mut self, task: T, reason: ReadyReason, _now: usize) {
+        // 新任务从 Q0 开始。主动 yield 的任务沿用剩余预算，不能靠频繁让出 CPU 重置时间片。
         let slice = match reason {
             ReadyReason::New => TimeSlice::new(QUANTA[0] * self.units_per_tick),
             ReadyReason::Yielded | ReadyReason::Preempted => self.on_block(),
@@ -612,6 +622,7 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
         );
     }
 
+    // 运行时间模式下，任务层已结算本段耗时。交出时间片时清除采样起点，避免把阻塞时间计入预算。
     fn on_block(&mut self) -> TimeSlice {
         #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
         self.sampled_at.take().expect("stop without timestamp");
@@ -622,6 +633,7 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
         #[cfg(feature = "mlfq-aging")]
         let slice = {
             let mut slice = slice;
+            // 另一种互斥实验只考虑原本就在 Q1 且还有剩余预算的父进程，休眠和管道唤醒不参与。
             if self.wait_wake_priority && _child_exited && slice.level == 1 && slice.remaining > 0 {
                 self.offer_wait_wake(&task, &mut slice, now);
             }
@@ -667,6 +679,7 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
         let slice = self.running.as_mut().expect("timer tick without dispatch");
         #[cfg(not(feature = "mlfq-runtime"))]
         {
+            // 基础策略按周期中断扣一个节拍。运行时间模式已在 account_running 中按实际耗时扣除。
             slice.remaining -= 1;
         }
         #[cfg(all(feature = "mlfq-test", not(feature = "mlfq-runtime")))]
@@ -676,6 +689,7 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
                 slice.full_dispatches |= 1 << slice.level;
             }
         }
+        // 同级任务到达不会提前打断当前时间片，只有预算归零或更高优先级队列非空才请求抢占。
         slice.remaining == 0
             || self.ready[..slice.level]
                 .iter()

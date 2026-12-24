@@ -12,6 +12,7 @@ use alloc::sync::Arc;
 use lazy_static::lazy_static;
 
 pub(super) type TaskScheduler = ActivePolicy<Arc<TaskControlBlock>>;
+// 阻塞时由任务保存调度信息。MLFQ 交出当前时间片，RR 只需保存空值。
 pub(super) type BlockedSlice =
     <TaskScheduler as SchedulingPolicy<Arc<TaskControlBlock>>>::BlockedSlice;
 
@@ -48,6 +49,7 @@ lazy_static! {
         let policy = TaskScheduler::new();
         #[cfg(feature = "trace")]
         let policy = {
+            // 调度器负责报告队列变化，任务层在这里补充进程身份，供追踪模块记录。
             let mut policy = policy;
             policy.set_trace_hook(|task: &Arc<TaskControlBlock>, now, event| {
                 task.trace.queue(task.getpid(), now, event);
@@ -105,6 +107,7 @@ pub(super) fn enqueue_task(task: Arc<TaskControlBlock>, reason: ReadyReason, _po
         }
     }
     #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
+    // 新任务尚未运行。只有让出 CPU 或被抢占的任务，才需要在重新入队前结算运行时间。
     if !matches!(reason, ReadyReason::New) {
         scheduler.account_running(now);
     }
@@ -144,6 +147,7 @@ pub(super) fn on_timer_tick() -> bool {
 pub(super) fn on_deadline_timer(now: usize, periodic: bool) -> bool {
     let mut scheduler = SCHEDULER.exclusive_access();
     scheduler.account_running(now);
+    // 周期中断还需检查高优先级队列。单独的预算中断只检查当前时间片是否耗尽。
     if periodic {
         scheduler.on_timer_tick(now)
     } else {

@@ -18,6 +18,7 @@ fn mark(tag: usize, value: usize) {
 fn io(fd: usize, buf: &mut [u8], write_to_pipe: bool, polling: bool) {
     let mut pos = 0;
     while pos < buf.len() {
+        // 管道按字节传输，一次调用可能只完成部分读写，下一次从已传输的位置继续。
         let part = &mut buf[pos..];
         let n = match (write_to_pipe,polling) {
             (true,true) => pipe_try_write(fd,part),
@@ -25,6 +26,7 @@ fn io(fd: usize, buf: &mut [u8], write_to_pipe: bool, polling: bool) {
             (true,false) => write(fd,part),
             (false,false) => read(fd,part),
         };
+        // 轮询对照组遇到空读或满写时主动让出 CPU，阻塞组由内核等待对端唤醒。
         if polling && n == inspect_abi::PIPE_WOULD_BLOCK {
             yield_();
             continue;
@@ -65,6 +67,8 @@ fn confirm_eof(fd: usize, polling: bool) {
 fn produce(fd: usize, origin: usize, burst: bool, polling: bool) -> i32 {
     mark(31,0);
     for id in 0..COUNT {
+        // 按统一起点计算计划时刻，避免上一次写入阻塞把后续计划整体推迟。
+        // Normal 每 28 ms 一条，Burst 每 168 ms 一批。每批 6 条共 384 字节，超过管道的 256 字节容量。
         let planned = origin + if burst { (id/6)*168_000 } else { id*28_000 };
         assert_eq!(sleep_until_us(planned),0);
         mark(36,id);
@@ -162,6 +166,7 @@ fn coordinate(burst: bool, polling: bool, with_queries: bool) -> i32 {
         *pid=fork();
         assert!(*pid>=0);
         if *pid==0 {
+            // 四个端点依次为 A 读、A 写、B 读、B 写。采集进程写 A，处理进程读 A 写 B，结果进程读 B。
             let keep = [role==1,role==0,role==2,role==1];
             for (fd,needed) in a.into_iter().chain(b).zip(keep) {
                 if !needed { assert_eq!(close(fd),0); }
@@ -173,8 +178,10 @@ fn coordinate(burst: bool, polling: bool, with_queries: bool) -> i32 {
             });
         }
     }
+    // 协调进程也要关闭继承给子进程的端点，否则它持有的写端会让下游一直等不到 EOF。
     for fd in a.into_iter().chain(b) { assert_eq!(close(fd),0); }
 
+    // 综合演示额外加入短查询，与采集、处理、结果接收和后台计算共同竞争单核 CPU。
     let query_pid = if with_queries {
         let pid = fork();
         assert!(pid >= 0);

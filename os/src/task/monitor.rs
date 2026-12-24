@@ -98,6 +98,7 @@ pub(crate) fn begin_overruns() -> [[usize; 3]; 3] {
 #[cfg(all(feature = "gateway-stats", feature = "mlfq-runtime"))]
 pub(crate) fn finish_overruns(previous: [[usize; 3]; 3]) -> [[usize; 3]; 3] {
     let mut policy = SCHEDULER.exclusive_access();
+    // 合并本轮与历史统计时，超时次数和总量相加，单次最大超时取两者中的较大值。
     let sample = policy.overruns;
     for (cur, old) in policy.overruns.iter_mut().zip(previous) {
         cur[0] = cur[0].saturating_add(old[0]);
@@ -148,6 +149,7 @@ pub(crate) fn inspect(op: usize, dst: usize, size: usize) -> isize {
         offset: 0,
         bytes: 0,
     };
+    // Shell 的 info、ps、sched 等命令共用这个入口，快照直接写入调用者提供的缓冲区。
     let result = match op {
         abi::INFO => info(&mut out),
         abi::PS => processes(&mut out),

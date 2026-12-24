@@ -14,6 +14,7 @@ static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static WAITS: AtomicUsize = AtomicUsize::new(0);
 static WAKES: AtomicUsize = AtomicUsize::new(0);
+// 等待队列保存弱引用，避免管道队列延长已退出任务的生命周期。
 type Waiters = VecDeque<Weak<TaskControlBlock>>;
 
 pub(crate) fn counts() -> (usize, usize, usize, usize) {
@@ -54,6 +55,7 @@ impl Channel {
         }
     }
 
+    // 只唤醒仍在等待当前管道和读写方向的任务，匹配检查会过滤陈旧队列项。
     fn wake(&self, waiters: Waiters, write: bool) {
         for waiter in waiters {
             if let Some(task) = waiter.upgrade() {
@@ -82,6 +84,7 @@ impl Drop for End {
         if !s.committed {
             return;
         }
+        // 端点由 Arc 共享，最后一个引用释放后才关闭该方向并唤醒对端。
         let waiters = if self.write {
             s.write_open = false;
             core::mem::take(&mut s.readers)
@@ -97,6 +100,7 @@ impl Drop for End {
 }
 
 impl End {
+    // 唤醒后重新检查缓冲区与端点状态，唤醒本身不保证仍有数据可读。
     fn input(&self, mut buf: UserBuffer, nonblocking: bool) -> isize {
         if self.write { return -1; }
         if buf.len() == 0 { return 0; }
@@ -111,9 +115,11 @@ impl End {
                 self.channel.wake(waiters, true);
                 return n as isize;
             }
+            // 先读完已缓冲的数据，写端全部关闭且缓冲区为空时才返回 EOF。
             if !s.write_open { return 0; }
             if nonblocking { return PIPE_WOULD_BLOCK; }
             if s.readers.try_reserve(1).is_err() { return -1; }
+            // 先登记读等待者再阻塞，单核内核在这段路径中不会切换到其他任务。
             s.readers.push_back(Arc::downgrade(&current_task().unwrap()));
             drop(s);
             // No task can run between queue publication and the switch.
@@ -127,7 +133,9 @@ impl End {
         if buf.len() == 0 { return 0; }
         loop {
             let mut s = self.channel.state.exclusive_access();
+            // 读端全部关闭后返回 PIPE_BROKEN，避免写者等待无人读取的管道。
             if !s.read_open { return PIPE_BROKEN; }
+            // 有空间时允许部分写入，实际传输量受缓冲区剩余容量限制。
             if s.ring.len() < CAPACITY {
                 let n = buf.buffers.iter().map(|part| s.ring.push(part)).sum::<usize>();
                 let waiters = core::mem::take(&mut s.readers);
@@ -138,6 +146,7 @@ impl End {
                 return n as isize;
             }
             if nonblocking { return PIPE_WOULD_BLOCK; }
+            // 满缓冲区使写者阻塞，读者取走数据后再唤醒写者，形成背压。
             if s.writers.try_reserve(1).is_err() { return -1; }
             s.writers.push_back(Arc::downgrade(&current_task().unwrap()));
             drop(s);
@@ -171,6 +180,7 @@ pub(crate) fn open() -> Option<(Arc<dyn File + Send + Sync>, Arc<dyn File + Send
     }).ok()?;
     let read = Arc::try_new(End { channel: channel.clone(), write: false }).ok()?;
     let write = Arc::try_new(End { channel: channel.clone(), write: true }).ok()?;
+    // 所有对象分配成功后才计入存活数，提前失败由 Arc 回收且不会减少 LIVE。
     channel.state.exclusive_access().committed = true;
     LIVE.fetch_add(1, Relaxed);
     #[cfg(feature = "trace")]

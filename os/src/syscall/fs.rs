@@ -101,6 +101,7 @@ pub fn sys_close(fd: usize) -> isize {
     if inner.fd_table[fd].is_none() {
         return -1;
     }
+    // 释放文件可能唤醒管道对端，下面先解除任务的可变借用再销毁文件引用。
     let file = inner.fd_table[fd].take();
     drop(inner);
     drop(file);
@@ -108,12 +109,14 @@ pub fn sys_close(fd: usize) -> isize {
 }
 
 pub fn sys_pipe(address: *const u8) -> isize {
+    // 先验证返回两个 RV64 描述符所需的可写用户缓冲区，再创建管道。
     let Some(mut output) = user_access::buffer(current_user_token(), address, 16, true) else {
         return -1;
     };
     let task = current_task().unwrap();
     let mut inner = task.inner_exclusive_access();
     let used = inner.fd_table.iter().flatten().count();
+    // 先为两个描述符预留容量，管道创建成功后分配表项便无需再次扩容。
     let growth = 2usize.saturating_sub(inner.fd_table.len() - used);
     if used > 126 || inner.fd_table.try_reserve(growth).is_err() {
         return -1;

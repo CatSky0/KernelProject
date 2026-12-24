@@ -67,6 +67,7 @@ struct Run {
 
 impl Run {
     fn slot(&mut self, task: &TaskControlBlock) -> Option<usize> {
+        // PID 可以复用。用每次创建任务时分配的 bench_id 归集各段运行时间。
         if let Some(slot) = self.counts.iter().position(|row| row.id == task.bench_id) {
             return Some(slot);
         }
@@ -94,6 +95,7 @@ impl Run {
     }
 
     fn finish_segment(&mut self, now: usize) {
+        // 每次交回 CPU 时结算一个片段，两次调度之间的排队和阻塞时间不计入该任务。
         if let Some((slot, start)) = self.segment.take() {
             self.counts[slot].cpu += now - start;
         }
@@ -123,6 +125,7 @@ pub(crate) fn dispatch(task: &TaskControlBlock) {
         run.counts[slot].dispatches += 1;
         run.segment = Some((slot, get_time()));
     }
+    // 调度顺序只统计工作进程，协调进程和 Shell 等任务的调度次数单独记录。
     let worker = task.bench_worker;
     if worker == 0 {
         run.outside_dispatches += 1;
@@ -232,6 +235,7 @@ pub(crate) fn control(task: &TaskControlBlock, operation: usize, argument: usize
             });
             let run = measurement.as_mut().unwrap();
             let slot = run.slot(task).unwrap();
+            // 准备好统计表后才开始计时，协调进程从这一刻起也有一段运行时间。
             run.start = get_time();
             run.segment = Some((slot, run.start));
             BLOCKING.store(run.blocking, Relaxed);
@@ -246,6 +250,7 @@ pub(crate) fn control(task: &TaskControlBlock, operation: usize, argument: usize
             ACTIVE.store(false, Relaxed);
             BLOCKING.store(false, Relaxed);
             let mut run = measurement.take().unwrap();
+            // 结束测量时协调进程仍在运行，先结算最后一段，再向串口输出统计结果。
             run.finish_segment(now);
             drop(measurement);
             println!(

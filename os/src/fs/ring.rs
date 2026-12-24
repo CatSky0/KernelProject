@@ -3,6 +3,7 @@ pub(super) const CAPACITY: usize = 256;
 
 pub(super) struct Ring {
     data: [u8; CAPACITY],
+    // 用 len 区分空和满，无需为区分首尾指针而留出一个空槽。
     head: usize,
     len: usize,
 }
@@ -16,6 +17,7 @@ impl Ring {
 
     pub(super) fn push(&mut self, source: &[u8]) -> usize {
         let n = source.len().min(CAPACITY - self.len);
+        // 跨越数组末端时分两段复制，逻辑上的字节顺序仍保持 FIFO。
         let tail = (self.head + self.len) % CAPACITY;
         let end = n.min(CAPACITY - tail);
         self.data[tail..tail + end].copy_from_slice(&source[..end]);

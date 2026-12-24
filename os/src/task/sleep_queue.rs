@@ -16,6 +16,7 @@ impl<T> SleepQueue<T> {
     }
 
     pub(super) fn push(&mut self, at: usize, item: T) {
+        // 把新任务插到所有同一时刻到期的任务之后，保证同一批唤醒按登记顺序出队。
         let index = self.entries.partition_point(|(deadline, _)| *deadline <= at);
         self.entries.insert(index, (at, item));
     }

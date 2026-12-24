@@ -139,6 +139,7 @@ impl TaskControlBlock {
     }
     pub fn exec(&self, inode: &easy_fs::Inode, name: String) -> Option<()> {
         // memory_set with elf program headers/trampoline/trap context/user stack
+        // 先构造新的用户地址空间，加载失败时调用者仍能返回原程序。
         let (memory_set, user_sp, entry_point) = MemorySet::from_elf(inode)?;
         let trap_cx_ppn = memory_set
             .translate(VirtAddr::from(TRAP_CONTEXT).into())
@@ -164,6 +165,7 @@ impl TaskControlBlock {
         Some(())
     }
     pub fn fork(self: &Arc<TaskControlBlock>) -> Option<Arc<TaskControlBlock>> {
+        // 提前为新任务预留队列容量，避免之后唤醒或接管子进程时临时扩容。
         super::reserve_task_slots(super::pid::live_count() + 1)?;
         let mut parent_inner = self.inner_exclusive_access();
         parent_inner.children.try_reserve(1).ok()?;
@@ -172,6 +174,7 @@ impl TaskControlBlock {
         name.push_str(&parent_inner.name);
         let mut new_fd_table = Vec::new();
         new_fd_table.try_reserve_exact(parent_inner.fd_table.len()).ok()?;
+        // 父子进程各有一份描述符表，但表项共享文件对象。继承的写端也会影响读者何时收到 EOF。
         new_fd_table.extend(parent_inner.fd_table.iter().cloned());
         let mut task_storage = Arc::try_new_uninit().ok()?;
         // copy user space(include trap context)

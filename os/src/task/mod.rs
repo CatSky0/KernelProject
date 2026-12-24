@@ -142,6 +142,7 @@ pub(crate) fn block_current_on_pipe(id: usize, write: bool) {
 
 pub(crate) fn wake_pipe_waiter(task: Arc<TaskControlBlock>, id: usize, write: bool) -> bool {
     let mut inner = task.inner_exclusive_access();
+    // 核对管道编号和读写方向，避免旧的等待记录唤醒正在等其他事件的任务。
     if !inner.pipe_wait.as_ref().is_some_and(|p| p.id == id && p.write == write) {
         return false;
     }
@@ -174,6 +175,7 @@ pub(crate) fn sleep_current(at: usize) {
     inner.usage.stop();
     let task_cx = &mut inner.task_cx as *mut TaskContext;
     drop(inner);
+    // 休眠队列持有任务引用，任务在到期前不参与就绪队列的选择。
     SLEEPERS.exclusive_access().push(at, task);
     monitor::sleep_blocked();
     schedule(task_cx);
@@ -186,6 +188,7 @@ pub(crate) fn sleep_current(at: usize) {
     }
 }
 
+// 一次可唤醒所有已到期的任务。唤醒只恢复就绪状态，任务重新获得 CPU 后才记录 SLEEP_RETURN。
 pub(crate) fn wake_sleepers(now: usize) {
     loop {
         let entry = SLEEPERS.exclusive_access().pop_due(now);
@@ -282,6 +285,7 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     // do not move to its parent but under initproc
 
     // ++++++ access initproc TCB exclusively
+    // 已退出的子进程被 initproc 接管后不会再次退出，需要在接管时检查能否唤醒 initproc。
     let adopted_zombie = {
         let mut initproc_inner = INITPROC.inner_exclusive_access();
         let mut adopted_zombie = None;
@@ -304,6 +308,7 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     // ++++++ release parent PCB
 
     inner.children.clear();
+    // 退出时释放文件和用户地址空间，保留退出码等信息，供父进程稍后通过 waitpid 回收。
     let files = core::mem::take(&mut inner.fd_table);
     // deallocate user space
     let address_space = inner.take_address_space();

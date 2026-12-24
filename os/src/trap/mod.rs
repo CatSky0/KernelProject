@@ -113,6 +113,7 @@ pub fn trap_handler() -> ! {
 /// set the reg a0 = trap_cx_ptr, reg a1 = phy addr of usr page table,
 /// finally, jump to new addr of __restore asm function
 pub fn trap_return() -> ! {
+    // 系统调用期间可能切换过任务，返回用户态前按当前任务的预算重新选择截止时刻。
     crate::timer::arm(true);
     set_user_trap_entry();
     let trap_cx_ptr = TRAP_CONTEXT;

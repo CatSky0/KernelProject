@@ -14,6 +14,7 @@ pub(crate) fn buffer(
         return None;
     }
     let start = pointer as usize;
+    // 先检查地址加法是否溢出，再用结束地址判断整个区间是否位于用户空间。
     let end = start.checked_add(length)?;
     if length != 0 && (start == 0 || end > USER_LIMIT) {
         return None;
@@ -24,6 +25,7 @@ pub(crate) fn buffer(
         slices.try_reserve_exact((start % 4096 + length).div_ceil(4096)).ok()?;
     }
     let mut cursor = start;
+    // 连续的用户虚拟地址可能映射到不同物理页，逐页检查权限并生成页内切片。
     while cursor < end {
         let address = VirtAddr::from(cursor);
         let entry = table.translate(address.floor())?;

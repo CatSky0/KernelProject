@@ -28,7 +28,9 @@ impl DeadlineTimer {
     // Select the comparator for the task that is about to return to user mode.
     // A change of owner replaces the old task's deadline, including on resume.
     pub(super) fn program(&mut self, budget_at: Option<usize>, sleep_at: Option<usize>) -> Option<usize> {
+        // 周期节拍、预算到期和最早的休眠唤醒共用一个比较器，只设置最近的截止时刻。
         let next = self.periodic_at.min(budget_at.unwrap_or(usize::MAX)).min(sleep_at.unwrap_or(usize::MAX));
+        // 目标时刻没变时跳过这次 SBI 调用，原定时器继续生效。
         if self.programmed == Some(next) {
             return None;
         }
@@ -38,6 +40,7 @@ impl DeadlineTimer {
 
     pub(super) fn interrupt(&mut self, now: usize, budget_at: Option<usize>, sleep_at: Option<usize>, period: usize) -> Due {
         self.programmed = None;
+        // 中断可能延迟到达，三个条件要分别判断，才能一次处理所有已到期的事件。
         let periodic = now >= self.periodic_at;
         let budget = budget_at.is_some_and(|at| now >= at);
         if periodic {

@@ -3,6 +3,7 @@ use super::event::Event;
 #[cfg(feature = "trace-wide")]
 type Slot = Event;
 
+// 紧凑槽位省略连续事件序号，导出时由本轮首序号和槽位下标还原。
 #[cfg(not(feature = "trace-wide"))]
 #[derive(Clone, Copy)]
 struct Slot {
@@ -35,6 +36,7 @@ impl Slot {
 
 pub(super) const SLOT_BYTES: usize = core::mem::size_of::<Slot>();
 
+// 事件空间在内核中固定预留，采集时无需按事件动态分配内存。
 pub(super) const MAX_CAPACITY: usize = 32768;
 
 pub(super) struct Capture {
@@ -78,6 +80,7 @@ impl Buffer {
         }
     }
 
+    // 一次只保留一个会话，停止后仍需释放该会话才可重新开始。
     pub(super) fn begin(&mut self, owner: usize, capacity: usize, now: usize) -> Option<usize> {
         if self.capture.is_some() || capacity > MAX_CAPACITY {
             return None;
@@ -117,6 +120,7 @@ impl Buffer {
         let Some(capture) = self.capture.as_mut() else {
             return;
         };
+        // 只接收当前仍在采集且容量非零的会话，停止后不再写入。
         if capture.session != session || capture.capacity == 0 || capture.end.is_some() {
             return;
         }
@@ -131,6 +135,7 @@ impl Buffer {
             .next_seq
             .checked_add(1)
             .expect("trace sequence exhausted");
+        // 写满后保留已有记录，丢弃后续事件并用 dropped 累计丢弃数。
         if capture.stored < capture.capacity {
             #[cfg(feature = "trace-wide")]
             { self.events[capture.stored] = event; }
@@ -142,6 +147,7 @@ impl Buffer {
         }
     }
 
+    // 只遍历本轮已写入的槽位，避免读到上一轮残留的事件。
     pub(super) fn events(&self, capture: &Capture) -> impl Iterator<Item = Event> + '_ {
         let _first = capture.first;
         let slots = self.events[..capture.stored].iter().copied();

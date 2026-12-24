@@ -29,6 +29,7 @@ pub(crate) enum Kind {
     Reap,
 }
 
+// 导出使用显式事件名称，解析不依赖受编译特性影响的枚举序号。
 impl Kind {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -102,6 +103,8 @@ pub(crate) enum WaitWakeDecision {
     Cancelled = 4,
 }
 
+// time 使用硬件时钟计数，结合导出头的 hz 换算时间。
+// task 是独立递增的任务标识，用于区分 PID 回收后的不同任务。
 #[derive(Clone, Copy)]
 pub(super) struct Event {
     pub(super) seq: usize,
@@ -110,6 +113,7 @@ pub(super) struct Event {
     pub(super) task: usize,
     pub(super) kind: Kind,
     pub(super) level: usize,
+    // 附加参数由事件种类解释，例如抢占原因、队列变化或应用标记。
     pub(super) arg0: i64,
     pub(super) arg1: usize,
 }

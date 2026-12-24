@@ -74,6 +74,7 @@ pub fn run_tasks() {
                 core::mem::replace(&mut previous, identity.id),
             );
             unsafe {
+                // 切到选中任务的内核栈。该任务交回 CPU 后，调度循环才从这里继续执行。
                 __switch(idle_task_cx_ptr, next_task_cx_ptr);
             }
             #[cfg(feature = "benchmark")]
