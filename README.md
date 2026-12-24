@@ -38,6 +38,10 @@
 
 系统运行截图和核心功能演示见 [docs/image](./docs/image/)，性能优化实验结果见 [性能测试与分析](./docs/性能测试与分析/)。
 
+> **报告视频**　[点击观看 KernelProject 项目报告视频（百度网盘）](https://pan.baidu.com/s/1yT1-cha_gj3EhcgUDAiA9A?pwd=s62m)　提取码：`s62m`
+>
+> **演示视频**　[点击观看 KernelProject 操作系统演示视频（百度网盘）](https://pan.baidu.com/s/1Ngdrw8jsNg5b2fWMgAFfFQ?pwd=6mua)　提取码：`6mua`
+
 ## 文档
 
 ### 完整设计文档
@@ -89,8 +93,6 @@ ipc_demo
 gateway_demo_normal
 gateway_demo_burst
 ```
-
-> **演示视频**　[点击观看 KernelProject 操作系统演示视频（百度网盘）](https://pan.baidu.com/s/1Ngdrw8jsNg5b2fWMgAFfFQ?pwd=6mua)　提取码：`6mua`
 
 ## 开发历程
 
